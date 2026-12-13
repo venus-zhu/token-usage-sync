@@ -1,0 +1,13 @@
+{
+  "note": "换机迁移基线：旧机器截至 2026-12-13 的真实累计。Codex 的 retired 部分在 widget_state.json，这里只放旧机 live 未归档部分；Kimi 的丢失历史在 MANUAL_CUM_BASELINE，这里只放旧机实测明细。本机后续 live 日志在此基础上累加。",
+  "migrated_at": "2026-12-13T18:02:51",
+  "baseline": {
+    "codex": 779727694,
+    "workbuddy": 5690333327,
+    "zcode": 1082771691,
+    "kimi": 147058461,
+    "antigravity": 54587036,
+    "dsh": 888576152,
+    "claude": 3614327
+  }
+}

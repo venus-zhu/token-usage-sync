@@ -1,0 +1,4 @@
+{"date": "2026-12-13", "tool": "codex", "model": "gpt-6.3-astra", "total": 10079457, "input": 10038825, "output": 10129, "saved_at": "2026-12-13T18:38:43"}
+{"date": "2026-12-13", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 8362579, "input": 8330027, "output": 32552, "saved_at": "2026-12-13T18:38:43"}
+{"date": "2026-12-13", "tool": "workbuddy", "model": "hy4-flash-free", "total": 34710808, "input": 34615406, "output": 95402, "saved_at": "2026-12-13T18:38:43"}
+{"date": "2026-12-13", "tool": "zcode", "model": "deepseek-flash", "total": 19860554, "input": 19841167, "output": 19387, "saved_at": "2026-12-13T18:38:43"}
