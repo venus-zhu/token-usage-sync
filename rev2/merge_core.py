@@ -1,0 +1,135 @@
+# -*- coding: utf-8 -*-
+"""合并核心（修订版 v2）：机内去重、机间按时期决定相加或取大。
+
+为什么不能只用一条规则
+----------------------
+账本里每一行是「当天累计快照」，同一台机器一天内会追加很多行
+（例：18,690,287 -> 19,860,554 -> 21,037,571）。这些是**同一段用量的递进快照**，
+所以：
+
+  · 机内（同一台机器的多行）→ 必须取 max，加则会重复。
+
+两台机器之间则要分时期，因为它们的关系变过一次：
+
+  · 迁移日及以前（<= sum_from 前一天）：两台共用同一份历史。
+    换机时整个包被复制，所以两边对同一段用量报出**完全相同**的数字。
+    此时相加 = 重复，必须取 max。
+
+  · 迁移日之后（>= sum_from）：两台各自从本机日志产生新用量，互不相交。
+    （实测：A 的 zcode 库在 17:59 后不再变化，B 一直写到 18:46 也影响不到它；
+      A 的 codex 今日为 0，而 B 为 1327 万。）
+    此时取 max = 遗漏，必须相加。
+
+最终：
+  MERGED[(日期,工具,模型)] = max_A, max_B  当 日期 <  sum_from
+                            = max_A + max_B 当 日期 >= sum_from
+
+登记基线（merge_baseline.json）是「账本时代之前的累计」，与本文件无关，不在此相加。
+"""
+import json
+import os
+import time
+
+DEFAULT_SPLIT = "2026-12-14"          # 从这一天起，两机用量相加
+MACHINES = ("PC_A", "PC_B")
+
+
+def load_policy(repo):
+    """读 MERGED/merge_policy.json；缺失时用默认值（不落盘，避免无谓改动）。"""
+    p = os.path.join(repo, "MERGED", "merge_policy.json")
+    policy = {"version": 2, "sum_from": DEFAULT_SPLIT}
+    try:
+        with open(p, encoding="utf-8") as fh:
+            d = json.load(fh)
+        if d.get("sum_from"):
+            policy["sum_from"] = str(d["sum_from"])[:10]
+    except Exception:
+        pass
+    return policy
+
+
+def _rows(path):
+    if not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                yield json.loads(line)
+            except Exception:
+                continue
+
+
+def load_machine(path):
+    """单机账本 -> {(日期,工具,模型): [总,入,出]}，机内按 total 取 max（望远镜快照去重）。"""
+    per = {}
+    for o in _rows(path):
+        dt = o.get("date")
+        if not dt:
+            continue
+        k = (dt, o.get("tool"), o.get("model") or "unknown")
+        v = [int(o.get("total") or 0), int(o.get("input") or 0), int(o.get("output") or 0)]
+        cur = per.get(k)
+        if cur is None or v[0] > cur[0]:
+            per[k] = v                       # 取该机该键的最大快照，整行替换（入/出跟着最大 total 走）
+    return per
+
+
+def build_merged(repo, policy=None):
+    """返回 (merged, stats)。merged: {(日期,工具,模型): [总,入,出]}。"""
+    policy = policy or load_policy(repo)
+    split = policy["sum_from"]
+
+    per_machine = {}
+    for m in MACHINES:
+        per_machine[m] = load_machine(os.path.join(repo, m, "usage_ledger.jsonl"))
+
+    merged = {}
+    keys = set()
+    for m in MACHINES:
+        keys |= set(per_machine[m].keys())
+
+    summed = taken_max = 0
+    for k in keys:
+        date_iso = k[0]
+        vals = [per_machine[m][k] for m in MACHINES if k in per_machine[m]]
+        if date_iso >= split:
+            cell = [0, 0, 0]
+            for v in vals:
+                for i in range(3):
+                    cell[i] += v[i]
+            summed += 1
+        else:
+            cell = list(max(vals, key=lambda x: x[0]))
+            taken_max += 1
+        merged[k] = cell
+
+    stats = {"rows": len(merged), "summed": summed, "maxed": taken_max,
+             "sum_from": split,
+             "a_keys": len(per_machine["PC_A"]), "b_keys": len(per_machine["PC_B"])}
+    return merged, stats
+
+
+def write_merged(merged, repo, pkg):
+    """写 MERGED/merged_ledger.jsonl，并同步一份到整包根目录。"""
+    path = os.path.join(repo, "MERGED", "merged_ledger.jsonl")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    with open(path, "w", encoding="utf-8") as fh:
+        for (dt, tool, model), v in sorted(
+                merged.items(), key=lambda x: (str(x[0][0]), str(x[0][1]), str(x[0][2]))):
+            fh.write(json.dumps({
+                "date": dt, "tool": tool, "model": model,
+                "total": v[0], "input": v[1], "output": v[2],
+                "saved_at": now,
+            }, ensure_ascii=False) + "\n")
+    if pkg:
+        try:
+            with open(os.path.join(pkg, "merged_ledger.jsonl"), "w", encoding="utf-8") as fh:
+                with open(path, encoding="utf-8") as src:
+                    fh.write(src.read())
+        except Exception:
+            pass
+    return path
