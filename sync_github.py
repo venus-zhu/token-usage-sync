@@ -14,18 +14,22 @@
   所以每轮先 fetch + reset --hard 到 origin/main，再重算并提交，
   不会产生 merge/rebase 冲突。
 """
+import base64
 import json
 import os
 import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 PKG = os.environ.get("TOKEN_PKG", os.path.dirname(REPO))
 MACHINE = os.environ.get("TOKEN_SYNC_MACHINE", "PC_B")
 BRANCH = os.environ.get("TOKEN_SYNC_BRANCH", "main")
 REMOTE = os.environ.get("TOKEN_SYNC_REMOTE", "origin")
+SLUG = os.environ.get("TOKEN_SYNC_SLUG", "venus-zhu/token-usage-sync")
 
 if MACHINE not in ("PC_A", "PC_B"):
     raise SystemExit("TOKEN_SYNC_MACHINE 只能是 PC_A 或 PC_B")
@@ -138,6 +142,87 @@ def rebuild():
     return len(merged)
 
 
+def gh_token():
+    """从 git 凭据或环境变量取 GitHub token，用于 API 兜底推送。"""
+    for name in ("TOKEN_SYNC_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"):
+        v = os.environ.get(name)
+        if v:
+            return v
+    try:
+        p = subprocess.run(
+            ["git", "credential", "fill"], cwd=REPO,
+            input="protocol=https\nhost=github.com\n\n",
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=ENV, timeout=60)
+        for line in (p.stdout or "").splitlines():
+            if line.startswith("password="):
+                return line[len("password="):].strip()
+    except Exception:
+        pass
+    return ""
+
+
+def api_call(method, path, body=None, token="", timeout=90):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request("https://api.github.com" + path, data=data, method=method)
+    req.add_header("Authorization", "Bearer %s" % token)
+    req.add_header("Accept", "application/vnd.github+json")
+    req.add_header("X-GitHub-Api-Version", "2022-11-28")
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8")
+    return json.loads(raw) if raw.strip() else {}
+
+
+def push_via_api(message):
+    """git 的 https 被代理拦掉时，改用 GitHub Git Data API 提交一次。"""
+    token = gh_token()
+    if not token:
+        print("warn: no github token available for api fallback")
+        return False
+    try:
+        ref = api_call("GET", "/repos/%s/git/ref/heads/%s" % (SLUG, BRANCH), token=token)
+        head = ref["object"]["sha"]
+        commit = api_call("GET", "/repos/%s/git/commits/%s" % (SLUG, head), token=token)
+        base_tree = commit["tree"]["sha"]
+
+        listed = git(["ls-files"], check=False).stdout.splitlines()
+        entries = []
+        for rel in listed:
+            full = os.path.join(REPO, rel.replace("/", os.sep))
+            if not os.path.isfile(full):
+                continue
+            with open(full, "rb") as fh:
+                b64 = base64.b64encode(fh.read()).decode("ascii")
+            blob = api_call("POST", "/repos/%s/git/blobs" % SLUG,
+                            {"content": b64, "encoding": "base64"}, token)
+            entries.append({"path": rel, "mode": "100644", "type": "blob", "sha": blob["sha"]})
+        if not entries:
+            print("warn: nothing to push")
+            return False
+
+        tree = api_call("POST", "/repos/%s/git/trees" % SLUG,
+                        {"base_tree": base_tree, "tree": entries}, token)
+        newc = api_call("POST", "/repos/%s/git/commits" % SLUG,
+                        {"message": message, "tree": tree["sha"], "parents": [head]}, token)
+        api_call("PATCH", "/repos/%s/git/refs/heads/%s" % (SLUG, BRANCH),
+                 {"sha": newc["sha"], "force": False}, token)
+        print("pushed via api: %s (%d files)" % (newc["sha"][:7], len(entries)))
+        return True
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", "replace")[:200]
+        except Exception:
+            pass
+        print("warn: api push http %s %s" % (exc.code, detail))
+        return False
+    except Exception as exc:
+        print("warn: api push failed:", exc)
+        return False
+
+
 def commit_and_push(message):
     git(["add", "-A"])
     if git(["diff", "--cached", "--quiet"], check=False).returncode != 0:
@@ -150,8 +235,9 @@ def commit_and_push(message):
         return False
     p = git(["push", REMOTE, "HEAD:%s" % BRANCH], check=False)
     if p.returncode != 0:
-        print("warn: push failed:", (p.stderr or p.stdout).strip()[:400])
-        return False
+        print("warn: git push failed:", (p.stderr or p.stdout).strip()[:300])
+        print("warn: falling back to github api")
+        return push_via_api(message)
     print("pushed to %s/%s" % (REMOTE, BRANCH))
     return True
 
@@ -162,13 +248,17 @@ def main():
     rebuild()
     msg = "sync token ledger %s %s" % (MACHINE, time.strftime("%Y-%m-%d %H:%M:%S"))
 
-    if not commit_and_push(msg):
-        # 远端在此期间被另一台推进：重新拉取、重算、再推一次
-        print("retry after refetch...")
-        sync_from_remote()
-        rebuild()
-        commit_and_push(msg + " (retry)")
+    if commit_and_push(msg):
+        return 0
+    # 远端在此期间被另一台推进：重新拉取、重算、再推一次
+    print("retry after refetch...")
+    sync_from_remote()
+    rebuild()
+    if commit_and_push(msg + " (retry)"):
+        return 0
+    print("error: sync finished locally but push failed on both attempts")
+    return 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
