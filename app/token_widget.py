@@ -156,6 +156,37 @@ def _resolve_state_file(start):
 
 STATE_FILE = _resolve_state_file(os.path.dirname(os.path.abspath(__file__)))
 
+# 悬浮窗只扫本机日志，"合并后(A+B)"的数字只能读同步产物 merged_ledger.jsonl。
+# 按 mtime 缓存，文件没变就不重复解析。
+_MERGED_CACHE = {"mtime": None, "total": 0, "at": ""}
+
+
+def read_merged_today():
+    """返回 (今日合并合计, 同步时间字符串)；读不到返回 (None, "")。"""
+    path = os.path.join(os.path.dirname(STATE_FILE), "merged_ledger.jsonl")
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return None, ""
+    if _MERGED_CACHE["mtime"] != mtime:
+        today, total = time.strftime("%Y-%m-%d"), 0
+        try:
+            with open(path, encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    o = json.loads(line)
+                    if o.get("date") == today and o.get("tool") not in SUM_EXCLUDED:
+                        total += int(o.get("total") or 0)
+        except Exception:
+            return None, ""
+        _MERGED_CACHE.update({
+            "mtime": mtime, "total": total,
+            "at": time.strftime("%m-%d %H:%M", time.localtime(mtime)),
+        })
+    return _MERGED_CACHE["total"], _MERGED_CACHE["at"]
+
 KIMI_LS_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")),
                            "kimi-desktop", "Local Storage", "leveldb")
 
@@ -1366,6 +1397,15 @@ def build_widget(monitor):
                  font=f_ui).pack(side="left")
         tk.Label(row, text="今日 %s · 累计 %s" % (fmt_tokens(today_all), fmt_tokens(total_all)),
                  bg="#232336", fg="#e0af68", font=f_num).pack(side="right")
+        # 合并行：两台机器 A+B 的今日合计，取自上次同步产物（不是实时）
+        merged_today, merged_at = read_merged_today()
+        if merged_today:
+            row2 = tk.Frame(panel, bg="#232336")
+            row2.pack(fill="x", padx=10, pady=(0, 4))
+            tk.Label(row2, text="Σ 合并 A+B", bg="#232336", fg="#7aa2f7",
+                     font=f_small).pack(side="left")
+            tk.Label(row2, text="今日 %s · 同步于 %s" % (fmt_tokens(merged_today), merged_at),
+                     bg="#232336", fg="#7aa2f7", font=f_num).pack(side="right")
         tk.Frame(panel, bg="#232336", height=3).pack()
 
     def render(snap):
