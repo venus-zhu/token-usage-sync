@@ -126,7 +126,7 @@ def main():
     else:
         code, out, _ = try_out(["git", "fetch", REMOTE, BRANCH])
         if code != 0:
-            print("远端       : git 通道不可用（代理/网络），sync 脚本会自动改走 GitHub API")
+            print("远端       : fetch 失败（可能是凭据或网络），先用本地状态")
         else:
             code, ahead, _ = try_out(["git", "rev-list", "--count",
                                       "%s/%s..HEAD" % (REMOTE, BRANCH)])
