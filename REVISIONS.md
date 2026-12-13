@@ -5,6 +5,44 @@
 
 ---
 
+## R6 · 2026-12-13 · v2 吸收 R5 的保护（压缩 / 缩水拒推 / 失败记录）
+
+**背景**
+R5 把保护加在 `sync_github.py` 的 `main()` 里，但两台实际运行的是
+`rev2/sync_v2.py`，它有自己的 `main()`，因此**绕过了这些保护**。
+代码改了、路径没走到，等于没生效。
+
+**改了什么**（`rev2/sync_v2.py`）
+1. 写 `PC_A/usage_ledger.jsonl` 后，用 `sg.load_ledger` + `sg.write_ledger` 压缩成
+   「每天每模型一行」，与 v1 `rebuild()` 同格式。本地 `usage_ledger.jsonl` 仍是原始
+   快照序列；合并端本就按机内 max，压缩不丢数值。
+2. 推送前 `sg.guard_push(total)`：合并总量比上次推送缩水超过 0.1% 就**拒绝推送**。
+3. 成功 `sg.mark_success(total)`，失败 `sg.record_failure(reason)`。
+
+**为什么**
+没有 guard 时，一旦 fetch 失败退化到 API 只拉到部分账本，合并总量会变小，
+再 push 就把远端更完整的结果冲掉。源账本虽在，但远端 MERGED 会短暂错误。
+
+**两台要做什么**
+- **PC_A**：已完成。实测 `merged total: 110,047,978`，推送 `82f354e`，
+  `PC_A/` 副本已压缩为 3 行。
+- **PC_B**：无需改动，跑 `bin/nightly_sync.py` 即自动用上。
+
+**工作流变化（重要）**
+`commit_and_push(msg)` 默认 `include_code=False`，只提交数据目录。
+以后改代码必须自己单独提交，不能再指望夜间同步顺手带上：
+
+```
+git add -A && git commit -m "code: ..." && git push origin main
+```
+
+**遗留待办**
+R5 提到 B 改了 `token_widget.py` 的 `save_daily_ledger()` 去调用 `bin/ledger_refresh.py`。
+但 `token_widget.py` 在整包根目录、**不在版本管理内**，所以 A 这边仍是原版。
+两台的这个文件目前不一致——不影响同步（A 的悬浮窗没在跑），换机或排查时需注意。
+
+---
+
 ## R5 · 2026-12-13 · 同步不再整树提交（修互相覆盖）+ PC_B 接入 bin/
 
 **改了什么**
