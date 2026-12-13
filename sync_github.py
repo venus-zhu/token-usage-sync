@@ -308,8 +308,12 @@ def fetch_via_api():
     return got > 0
 
 
-def push_via_api(message):
-    """git 的 https 被代理拦掉时，改用 GitHub Git Data API 提交一次。"""
+def push_via_api(message, paths=None):
+    """git 的 https 被代理拦掉时，改用 GitHub Git Data API 提交一次。
+
+    paths 只传本次改动的文件：早期版本会把 ls-files 全部重传，
+    于是工作区里的旧版代码会顺着 API 通道把远端新版覆盖掉。
+    """
     token = gh_token()
     if not token:
         print("warn: no github token available for api fallback")
@@ -320,9 +324,10 @@ def push_via_api(message):
         commit = api_call("GET", "/repos/%s/git/commits/%s" % (SLUG, head), token=token)
         base_tree = commit["tree"]["sha"]
 
-        listed = git(["ls-files"], check=False).stdout.splitlines()
+        listed = paths if paths else git(["ls-files"], check=False).stdout.splitlines()
         entries = []
         for rel in listed:
+            rel = rel.replace("\\", "/")
             full = os.path.join(REPO, rel.replace("/", os.sep))
             if not os.path.isfile(full):
                 continue
@@ -356,12 +361,34 @@ def push_via_api(message):
         return False
 
 
-def commit_and_push(message):
-    git(["add", "-A"])
-    if git(["diff", "--cached", "--quiet"], check=False).returncode != 0:
+DATA_PATHS = ("PC_A", "PC_B", "MERGED")
+
+
+def staged_files():
+    """本次真正要提交的文件（相对仓库根，正斜杠）。"""
+    out = git(["diff", "--cached", "--name-only"], check=False).stdout.splitlines()
+    return [p.strip().replace("\\", "/") for p in out if p.strip()]
+
+
+def commit_and_push(message, include_code=False):
+    """只提交数据目录，绝不整树提交。
+
+    原因（2026-12-13 实测踩过）：两台机器都在跑 `git add -A`，谁的工作区里
+    留着旧版 README / sync_github.py，谁就会把对方的**新**版本覆盖回**旧**版本。
+    实测 README 被从 7834B 打回 5643B、sync_github.py 从 15756B 打回 11133B。
+
+    所以默认只 stage 自己的账本目录 + MERGED/；要改代码请显式
+    `commit_and_push(msg, include_code=True)`，或在本地手工 git add 具体文件。
+    """
+    if include_code:
+        git(["add", "-A"])
+    else:
+        git(["add", "-A", "--"] + list(DATA_PATHS))
+    staged = staged_files()
+    if staged:
         git(["commit", "-m", message])
     else:
-        print("no local changes to commit")
+        print("no data changes to commit")
     remotes = git(["remote"], check=False).stdout.split()
     if REMOTE not in remotes:
         print("no remote configured; committed locally only")
@@ -370,7 +397,7 @@ def commit_and_push(message):
     if p.returncode != 0:
         print("warn: git push failed:", (p.stderr or p.stdout).strip()[:300])
         print("warn: falling back to github api")
-        return push_via_api(message)
+        return push_via_api(message, staged)
     print("pushed to %s/%s" % (REMOTE, BRANCH))
     return True
 

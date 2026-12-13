@@ -23,20 +23,31 @@
 
 ## 2. 合并口径
 
-这是最容易搞错的地方，写清楚：
+这是最容易搞错的地方，写清楚。**权威定义在 `rev2/merge_core.py` + `MERGED/merge_policy.json`，
+本节只是摘要；改动请先读 `REVISIONS.md`（R3 定口径、R4 脚本入库、R5 修整树覆盖）。**
 
 ```text
-同一台机器内部：同一 (日期, 工具, 模型) 反复上报 → 取 max
-两台机器之间：  同一 (日期, 工具, 模型) 的用量   → 相加
+同一台机器内部：同一 (日期, 工具, 模型) 反复上报        → 取 max（当日累计快照序列）
+两台机器之间 · 日期 <  sum_from（默认 2026-12-14）      → 取 max(A,B)
+两台机器之间 · 日期 >= sum_from                         → A + B
 ```
 
-原因：账本是「当日累计快照」，同一台机器一天内会写很多次同一个键，取 max 才是当天真实值；而两台电脑是各自独立的真实用量，必须相加。
+原因是两机的关系变过一次，只用一条规则必错：
 
-所以 `MERGED/merged_ledger.jsonl` 里一行 = A 当天该模型用量 + B 当天该模型用量。
+- **机内**：账本是「当日累计快照」，同一天反复写同一个键（`18,690,287 → 19,860,554 → 21,037,571`），
+  同一段用量的递进快照，相加会重复 → 取 max。
+- **迁移日及以前**：换机时整包被复制，两机对同一段历史报出**完全相同**的数字
+  （实测 A 的 12 行里有 4 行与 B 的快照逐字节相同），相加必重复 → 取 max。
+- **迁移日之后**：两台各自只从本机日志产生新用量，互不相交，取 max 会**丢掉用量小的那台**
+  → 相加。
+
+`sum_from` 写在 `MERGED/merge_policy.json`，**两台共享**，要改必须两台一起改，
+否则两边算出的 MERGED 不一致、互相覆盖。
 
 ## 3. 同步协议
 
-每台机器执行同一个脚本 `sync_github.py`，动作顺序固定：
+每台机器执行同一个入口 `bin/nightly_sync.py`（内部依次跑 `bin/ledger_refresh.py`
+→ `rev2/sync_v2.py`），动作顺序固定：
 
 ```text
 1. git fetch origin main（失败则退回 GitHub API 拉取）
@@ -44,10 +55,10 @@
 3. 把自己整包里的 usage_ledger.jsonl 压缩成「每天每模型一行」
    并与仓库内自己那份做并集 → 本地账本被截断时能从远端恢复
 4. 读取 PC_A + PC_B 两份账本
-5. 台内取 max、台间相加 → MERGED/merged_ledger.jsonl
+5. 台内取 max、台间按 `sum_from` 分时期（早于=max / 晚于=相加）→ MERGED/merged_ledger.jsonl
 6. 同步一份到整包根目录 merged_ledger.jsonl
 7. 调用 update_merge_docs.py 刷新 Token数据总表.md
-8. git add / commit / push origin main（失败则退回 GitHub API 提交）
+8. git add（**只 stage 自己的账本目录 + MERGED/**）/ commit / push（失败则退回 GitHub API 提交）
 9. 两次都失败 → 记录到 .sync_state.json，下次运行整份重传补上
 ```
 

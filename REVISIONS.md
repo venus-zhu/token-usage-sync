@@ -5,36 +5,102 @@
 
 ---
 
-## R4 · 2026-12-13 · PC_B 已切 v2（仅接入，未改口径）
+## R5 · 2026-12-13 · 同步不再整树提交（修互相覆盖）+ PC_B 接入 bin/
 
 **改了什么**
-无规则改动。PC_B 已拉取 `rev2/`、`MERGED/merge_policy.json`、`REVISIONS.md`，
-夜间任务由 `sync_github.py` 切到 `rev2/sync_v2.py`，角色在本地包装脚本里显式设为 `PC_B`
-（`D:\token-monitor\sync_pc_b.bat`，外层整包不是 git 仓库，所以没进本仓库）。
+
+1. `sync_github.py` 的 `commit_and_push()` 默认只 stage `PC_A/ PC_B/ MERGED/`，
+   新增 `include_code=True` 才整树提交；`push_via_api()` 同步收窄，只上传本次改动的文件。
+2. PC_B 接入 `bin/`：整包根目录新增 `machine.txt`（内容 `PC_B`），夜间任务改指
+   `bin\nightly_sync.py`。PC_B 原先自建的 `sync_pc_b.bat`、根目录 `ledger_refresh.py` **已删除**，
+   统一改用仓库里这一份，不再各写一份实现。
+3. 悬浮窗 `token_widget.py` 的 `save_daily_ledger()` 改为调用 `bin/ledger_refresh.py`
+   （原来自己写一份"只写今天"的逻辑）。
 
 **为什么**
-v1 对机间一律相加、v2 按时期分开，两边口径不同会互相覆盖 `MERGED/`。B 不切就是持续打架。
+
+R5 之前两台都 `git add -A` 整树提交，谁的工作区里留着旧版文件，谁就把对方的**新**版本
+覆盖回**旧**版本。本次已实际发生：
+
+| 文件 | 被覆盖前 | 被覆盖后 |
+| --- | --- | --- |
+| `README.md` | 7,834 B（11 节完整版） | 5,643 B（旧版） |
+| `sync_github.py` | 15,756 B（含 API 兜底 + 超时杀进程树） | 11,133 B |
+| `check_sync.py` | 4,999 B | 4,984 B |
+
+原因是 A 机工作区里的这几个文件还是旧版，A 一跑同步就把它们提交回去了。
+更严重的是：`push_via_api()` 早期会把 `git ls-files` 全部重传，**连兜底通道都会覆盖**。
 
 **两台要做什么**
 
-- **PC_B**：已完成，无需操作。
-- **PC_A**：无需操作。但请注意：**从本条起，`MERGED/merged_ledger.jsonl` 由 v2 产出**，
-  若哪天在 A 上误跑 `sync_github.py`（v1），会立刻把口径改回「一律相加」。
+- **PC_B**：已完成。`machine.txt`=PC_B、夜间任务指 `bin\nightly_sync.py`、悬浮窗已重启。
+- **PC_A**：
+  1. **必须** `git pull` 后再跑同步，否则会继续用旧版覆盖上面的文件；
+  2. 建议把 A 侧 `sync_github.py` 也升级到本版本（`commit_and_push` 限制到数据目录），
+     否则 A 仍是整树提交，B 这边的修正每次都会被 A 打回；
+  3. 检查 A 的 `machine.txt` 内容仍是 `PC_A`。
 
-**迁移日实测（`2026-12-13`，供后续核对）**
+**验证方法**
 
-- 机内 key：A=3、B=4。
-- A 的 12 行里有 4 行与 B 的快照**逐字节相同**（`18:00:26` 的 hy4 4,288,756、deepseek-v4.1 8,362,579、
-  zcode 18,690,287，以及 `18:02:51` 的 zcode 19,860,554）→ 证明迁移继承确实存在，
-  当天**不能**相加，取 max 是对的。
-- v2（max）= 99,525,566；v1（sum）= 134,536,654。差的 34,901,088 里，
-  仅上述继承部分就 ≥ 24,149,310 属重复，所以当天取 max 的误差方向是"宁少不多"。
-- 代价：当天 B 的 `workbuddy/deepseek-v4.1-flash` 10,861,778 不在 A 的序列里，
-  被 max 吃掉。这是 R3 已声明的迁移日取舍，仅此一天。
+```bat
+py -c "import sys;sys.path.insert(0,r'<仓库>\bin');import nightly_sync as n;print(n.MACHINE,n.PKG)"
+```
 
-**已知缺口（未修）**
-`bin/ledger_refresh.py` 只在 A 机本地，未入库。B 的账本仍由悬浮窗"只写今天"，
-若某天悬浮窗没开，那天 B 的数据永久缺失，v2 的相加补不回来。要补需把该脚本也推到本仓库。
+必须输出 `PC_B D:\token-monitor`（A 机输出 `PC_A`）。若输出 PC_A，先停下，是 `machine.txt` 没生效。
+
+**补充：PC_B 切 v2 的记录（原先被 A 的 R4 覆盖，此处补回）**
+
+PC_B 已按 R3 把夜间任务从 `sync_github.py`（v1，一律相加）切到 `rev2/sync_v2.py`；
+现在由 `bin/nightly_sync.py` 内部调用，角色由 `machine.txt` 决定。
+A 若误跑 v1，会立刻把口径退回"一律相加"，请勿混用。
+
+迁移日（`2026-12-13`）实测取舍：A 的 12 行里有 4 行与 B 的快照逐字节相同
+（`18:00:26` 的 hy4 4,288,756、deepseek-v4.1 8,362,579、zcode 18,690,287，
+`18:02:51` 的 zcode 19,860,554），证明继承真实存在。v2（max）= 99,525,566，
+v1（sum）= 134,536,654，差额里 ≥ 24,149,310 是纯重复。当天取 max 的代价是
+B 的 `workbuddy/deepseek-v4.1-flash` 10,861,778 被吃掉，属已声明的单日取舍。
+
+---
+
+## R4 · 2026-12-13 · 调度脚本入库（`bin/`）+ 角色不再硬编码
+
+**改了什么**
+- `bin/ledger_refresh.py`、`bin/nightly_sync.py`、`bin/run_nightly.bat` **移入仓库** `token-usage-sync/bin/`。
+- 三个脚本不再用固定父目录层数推整包路径，改为**向上查找 `usage_ledger.jsonl`**
+  （也支持 `TOKEN_PKG` 环境变量覆盖），所以放在仓库里也能定位到整包。
+- `bin/nightly_sync.py` 的机器角色不再写死 `PC_A`，改为
+  `环境变量 TOKEN_SYNC_MACHINE` > `<整包>/machine.txt` > 默认 `PC_A`。
+  `machine.txt` 位于整包根目录（仓库之外），**不会被提交**，两台各写各的。
+
+**为什么**
+1. 两台跑同一份调度脚本才能行为一致；放在仓库里就天然共享、也有历史可追溯。
+2. 原先把 `MACHINE = "PC_A"` 写死在脚本里。脚本一旦共享，B 机照抄运行会把自己的数据
+   写进 `PC_A/` 目录——这是本仓库最严重的一类事故。所以必须改成读本机配置。
+
+**两台要做什么**
+
+- **PC_A（本机）**：已完成。
+  - 整包根目录已有 `machine.txt`，内容 `PC_A`。
+  - 两个计划任务的执行路径已改为
+    `C:\Users\15398\token-monitor\token-usage-sync\bin\nightly_sync.py`。
+  - 旧的 `C:\Users\15398\token-monitor\bin\` 已删除，**不要再往那里放脚本**。
+
+- **PC_B**：
+  1. `cd /d D:\token-monitor\token-usage-sync && git pull`
+  2. 在整包根目录建 `D:\token-monitor\machine.txt`，内容写 `PC_B`
+  3. 把夜间任务指向新脚本（**不再指 `rev2\sync_v2.py`**，`bin\nightly_sync.py` 内部会调它）：
+     ```bat
+     schtasks /Change /TN "TokenUsageSync" /TR "\"<python.exe>\" \"D:\token-monitor\token-usage-sync\bin\nightly_sync.py\""
+     ```
+  4. 自检：
+     ```bat
+     <python.exe> -c "import sys;sys.path.insert(0,r'D:\token-monitor\token-usage-sync\bin');import nightly_sync as n;print(n.MACHINE,n.PKG)"
+     ```
+     必须输出 `PC_B D:\token-monitor`。**若输出 PC_A，先停下**，说明 `machine.txt` 没生效。
+
+**注意**
+`bin/nightly_sync.py` 依赖整包根目录下的 `token_widget.py`、`update_merge_docs.py`、
+`usage_ledger.jsonl`。这三样仍在整包根目录，**未纳入版本管理**，换机时随包拷贝。
 
 ---
 
