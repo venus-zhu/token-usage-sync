@@ -62,13 +62,7 @@ def _find_pkg(start):
 
 
 PKG = os.environ.get("TOKEN_PKG") or _find_pkg(HERE)
-
-# token_widget.py 已纳入版本管理，放在 token-usage-sync/app/；整包根目录的旧副本仅作兜底
-APP = os.path.join(os.path.dirname(HERE), "app")
-if os.path.isfile(os.path.join(APP, "token_widget.py")):
-    if APP not in sys.path:
-        sys.path.insert(0, APP)
-elif PKG not in sys.path:
+if PKG not in sys.path:
     sys.path.insert(0, PKG)
 
 import token_widget as tw  # noqa: E402  (需要先设置好 sys.path)
