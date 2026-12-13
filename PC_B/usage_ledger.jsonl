@@ -1,4 +1,6 @@
-{"date": "2026-12-13", "tool": "codex", "model": "gpt-6.3-astra", "total": 34565049, "input": 34398717, "output": 71219, "saved_at": "2026-12-13T23:01:02"}
-{"date": "2026-12-13", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 27001177, "input": 26833016, "output": 168161, "saved_at": "2026-12-13T23:01:02"}
-{"date": "2026-12-13", "tool": "workbuddy", "model": "hy4-flash-free", "total": 34776413, "input": 34680621, "output": 95792, "saved_at": "2026-12-13T23:01:02"}
-{"date": "2026-12-13", "tool": "zcode", "model": "deepseek-flash", "total": 19860554, "input": 19841167, "output": 19387, "saved_at": "2026-12-13T23:01:02"}
+{"date": "2026-12-13", "tool": "codex", "model": "gpt-6.3-astra", "total": 53984611, "input": 53722624, "output": 135469, "saved_at": "2026-12-14T00:00:58"}
+{"date": "2026-12-13", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 27001177, "input": 26833016, "output": 168161, "saved_at": "2026-12-14T00:00:58"}
+{"date": "2026-12-13", "tool": "workbuddy", "model": "hy4-flash-free", "total": 50641143, "input": 50404491, "output": 236652, "saved_at": "2026-12-14T00:00:58"}
+{"date": "2026-12-13", "tool": "zcode", "model": "deepseek-flash", "total": 19860554, "input": 19841167, "output": 19387, "saved_at": "2026-12-14T00:00:58"}
+{"date": "2026-12-14", "tool": "codex", "model": "gpt-6.3-astra", "total": 347529, "input": 345824, "output": 1705, "saved_at": "2026-12-14T00:00:58"}
+{"date": "2026-12-14", "tool": "workbuddy", "model": "hy4-flash-free", "total": 1761398, "input": 1755372, "output": 6026, "saved_at": "2026-12-14T00:00:58"}
