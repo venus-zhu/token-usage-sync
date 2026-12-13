@@ -5,6 +5,48 @@
 
 ---
 
+## R4 · 2026-12-13 · 调度脚本入库（`bin/`）+ 角色不再硬编码
+
+**改了什么**
+- `bin/ledger_refresh.py`、`bin/nightly_sync.py`、`bin/run_nightly.bat` **移入仓库** `token-usage-sync/bin/`。
+- 三个脚本不再用固定父目录层数推整包路径，改为**向上查找 `usage_ledger.jsonl`**
+  （也支持 `TOKEN_PKG` 环境变量覆盖），所以放在仓库里也能定位到整包。
+- `bin/nightly_sync.py` 的机器角色不再写死 `PC_A`，改为
+  `环境变量 TOKEN_SYNC_MACHINE` > `<整包>/machine.txt` > 默认 `PC_A`。
+  `machine.txt` 位于整包根目录（仓库之外），**不会被提交**，两台各写各的。
+
+**为什么**
+1. 两台跑同一份调度脚本才能行为一致；放在仓库里就天然共享、也有历史可追溯。
+2. 原先把 `MACHINE = "PC_A"` 写死在脚本里。脚本一旦共享，B 机照抄运行会把自己的数据
+   写进 `PC_A/` 目录——这是本仓库最严重的一类事故。所以必须改成读本机配置。
+
+**两台要做什么**
+
+- **PC_A（本机）**：已完成。
+  - 整包根目录已有 `machine.txt`，内容 `PC_A`。
+  - 两个计划任务的执行路径已改为
+    `C:\Users\15398\token-monitor\token-usage-sync\bin\nightly_sync.py`。
+  - 旧的 `C:\Users\15398\token-monitor\bin\` 已删除，**不要再往那里放脚本**。
+
+- **PC_B**：
+  1. `cd /d D:\token-monitor\token-usage-sync && git pull`
+  2. 在整包根目录建 `D:\token-monitor\machine.txt`，内容写 `PC_B`
+  3. 把夜间任务指向新脚本（**不再指 `rev2\sync_v2.py`**，`bin\nightly_sync.py` 内部会调它）：
+     ```bat
+     schtasks /Change /TN "TokenUsageSync" /TR "\"<python.exe>\" \"D:\token-monitor\token-usage-sync\bin\nightly_sync.py\""
+     ```
+  4. 自检：
+     ```bat
+     <python.exe> -c "import sys;sys.path.insert(0,r'D:\token-monitor\token-usage-sync\bin');import nightly_sync as n;print(n.MACHINE,n.PKG)"
+     ```
+     必须输出 `PC_B D:\token-monitor`。**若输出 PC_A，先停下**，说明 `machine.txt` 没生效。
+
+**注意**
+`bin/nightly_sync.py` 依赖整包根目录下的 `token_widget.py`、`update_merge_docs.py`、
+`usage_ledger.jsonl`。这三样仍在整包根目录，**未纳入版本管理**，换机时随包拷贝。
+
+---
+
 ## R3 · 2026-12-13 · 合并口径修正为「机内 max、机间分时期」（v2）
 
 **改了什么**

@@ -77,7 +77,28 @@ LOG_DIR = os.path.join(PKG, "logs")
 LOG = os.path.join(LOG_DIR, "nightly-sync.log")
 STATE = os.path.join(LOG_DIR, "last_success.json")
 FALLBACK_PROXY = "http://127.0.0.1:7897"
-MACHINE = "PC_A"
+
+
+def _machine_name(pkg):
+    """本机角色：环境变量 > <整包>/machine.txt > PC_A。
+
+    绝不能写死。脚本现在两台共用，写死会让对方把自己那份写进本机目录。
+    machine.txt 放在整包根目录（仓库之外），所以不会被提交、两台互不干扰。
+    """
+    m = os.environ.get("TOKEN_SYNC_MACHINE")
+    if m in ("PC_A", "PC_B"):
+        return m
+    try:
+        with open(os.path.join(pkg, "machine.txt"), encoding="utf-8") as fh:
+            m = fh.read().strip()
+        if m in ("PC_A", "PC_B"):
+            return m
+    except Exception:
+        pass
+    return "PC_A"
+
+
+MACHINE = _machine_name(PKG)
 
 # 4 次尝试：立即、30 秒后、2 分钟后、5 分钟后。慢不要紧，别放弃。
 RETRY_DELAYS = (0, 30, 120, 300)
