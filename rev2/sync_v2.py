@@ -113,10 +113,10 @@ def rebuild_v2():
     merged, stats = merge_core.build_merged(REPO, policy)
     total = sum(v[0] for v in merged.values())
     path = merge_core.write_merged(merged, REPO, sg.PKG)
-    print("machine: %s | merged rows: %d | total: %d | sum_from=%s | 相加 %d 行 / 取max %d 行 | "
+    print("machine: %s | merged rows: %d | total: %d | sum_from=%s | 相加 %d / 取max %d / 扣共用 %d | "
           "A键=%d B键=%d -> %s"
           % (sg.MACHINE, stats["rows"], total, stats["sum_from"], stats["summed"],
-             stats["maxed"], stats["a_keys"], stats["b_keys"], path))
+             stats["maxed"], stats.get("subtracted", 0), stats["a_keys"], stats["b_keys"], path))
     print("handshake: 本机暗号已写 rows=%d total=%d sha=%s"
           % (stamp["rows"], stamp["total"], (stamp["ledger_sha256"] or "")[:12]))
 

@@ -1,5 +1,5 @@
 {
   "version": 2,
-  "sum_from": "2026-12-14",
-  "note": "日期 < sum_from 按 max 合并（迁移前两机共用同一段历史，相加会重复）；日期 >= sum_from 按 sum 合并（各自独立产生，取 max 会遗漏）"
+  "sum_from": "2026-12-13",
+  "note": "日期 >= sum_from 按 A+B 相加，再扣掉 MERGED/merge_overlap.json 里登记的共用历史；仅早于 sum_from 的日期按 max。"
 }

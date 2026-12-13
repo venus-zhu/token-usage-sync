@@ -118,6 +118,21 @@ def load_policy(repo):
     return policy
 
 
+def load_overlap(repo):
+    """读 MERGED/merge_overlap.json：迁移时被复制到本机的共同历史量。
+
+    换机时整个包被复制，两台对同一段用量都会报数；这部分在相加时必须减掉，
+    否则同一段用量被算两次。按 (日期, 工具, 模型) -> [总,入,出] 记账。
+    """
+    p = os.path.join(repo, "MERGED", "merge_overlap.json")
+    try:
+        with open(p, encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d.get("overlap") or {}
+    except Exception:
+        return {}
+
+
 def _rows(path):
     if not os.path.isfile(path):
         return
@@ -161,7 +176,8 @@ def build_merged(repo, policy=None):
     for m in MACHINES:
         keys |= set(per_machine[m].keys())
 
-    summed = taken_max = 0
+    overlap = load_overlap(repo)
+    summed = taken_max = subtract = 0
     for k in keys:
         date_iso = k[0]
         vals = [per_machine[m][k] for m in MACHINES if k in per_machine[m]]
@@ -170,6 +186,19 @@ def build_merged(repo, policy=None):
             for v in vals:
                 for i in range(3):
                     cell[i] += v[i]
+            # 扣掉迁移时被复制的共同历史，避免同一段用量被两台各算一次
+            ov = ((overlap.get(date_iso) or {}).get(k[1]) or {}).get(k[2])
+            if ov and cell[0] > 0:
+                floor = max(v[0] for v in vals)      # 合并后不应低于任一单机
+                sub = cell[0] - int(ov[0] or 0)
+                if sub < floor:
+                    scale = float(floor) / cell[0]   # 扣到低于单机时按比例回收
+                    cell = [floor, int(cell[1] * scale), int(cell[2] * scale)]
+                else:
+                    cell[0] = sub
+                    cell[1] = max(0, cell[1] - int(ov[1] or 0))
+                    cell[2] = max(0, cell[2] - int(ov[2] or 0))
+                subtract += 1
             summed += 1
         else:
             cell = list(max(vals, key=lambda x: x[0]))
@@ -177,7 +206,7 @@ def build_merged(repo, policy=None):
         merged[k] = cell
 
     stats = {"rows": len(merged), "summed": summed, "maxed": taken_max,
-             "sum_from": split,
+             "subtracted": subtract, "sum_from": split,
              "a_keys": len(per_machine["PC_A"]), "b_keys": len(per_machine["PC_B"])}
     return merged, stats
 
