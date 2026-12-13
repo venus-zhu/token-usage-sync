@@ -53,16 +53,21 @@ def rebuild_v2():
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     if os.path.isfile(src):
         shutil.copyfile(src, dst)
+        # 与 v1 的 rebuild() 保持同一格式：仓库内这份压缩成「每天每模型一行」。
+        # 本地 usage_ledger.jsonl 仍是原始快照序列，不受影响；合并端仍按机内 max，
+        # 所以压缩不丢任何数值，只是不再让快照行无限堆积。
+        sg.write_ledger(dst, sg.load_ledger(dst))
     else:
         open(dst, "a", encoding="utf-8").close()
 
     ensure_policy()
     policy = merge_core.load_policy(REPO)
     merged, stats = merge_core.build_merged(REPO, policy)
+    total = sum(v[0] for v in merged.values())
     path = merge_core.write_merged(merged, REPO, sg.PKG)
-    print("machine: %s | merged rows: %d | sum_from=%s | 相加 %d 行 / 取max %d 行 | "
+    print("machine: %s | merged rows: %d | total: %d | sum_from=%s | 相加 %d 行 / 取max %d 行 | "
           "A键=%d B键=%d -> %s"
-          % (sg.MACHINE, stats["rows"], stats["sum_from"], stats["summed"],
+          % (sg.MACHINE, stats["rows"], total, stats["sum_from"], stats["summed"],
              stats["maxed"], stats["a_keys"], stats["b_keys"], path))
 
     updater = os.path.join(sg.PKG, "update_merge_docs.py")
@@ -75,7 +80,7 @@ def rebuild_v2():
             print(out)
         if p.returncode != 0:
             print("warn: update_merge_docs.py failed:", (p.stderr or "").strip()[:400])
-    return len(merged)
+    return total
 
 
 def main():
@@ -85,16 +90,28 @@ def main():
 
     sg.ensure_repo()
     sg.sync_from_remote()
-    rebuild_v2()
+    total = rebuild_v2()
+
+    # 拉取失败/只合并到一半时，合并总量会缩水。此时绝不能推上去覆盖远端。
+    if not sg.guard_push(total):
+        sg.record_failure("guard: merged total shrank, push refused")
+        return 1
+
     msg = "sync token ledger %s %s (merge v2)" % (sg.MACHINE, time.strftime("%Y-%m-%d %H:%M:%S"))
 
     if sg.commit_and_push(msg):
+        sg.mark_success(total)
         return 0
     print("retry after refetch...")
     sg.sync_from_remote()
-    rebuild_v2()
+    total = rebuild_v2()
+    if not sg.guard_push(total):
+        sg.record_failure("guard: merged total shrank on retry, push refused")
+        return 1
     if sg.commit_and_push(msg + " (retry)"):
+        sg.mark_success(total)
         return 0
+    sg.record_failure("push failed on both attempts")
     print("error: sync finished locally but push failed on both attempts")
     return 1
 
