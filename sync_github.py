@@ -98,13 +98,14 @@ def sync_from_remote():
     """
     remotes = git(["remote"], check=False).stdout.split()
     if REMOTE not in remotes:
-        return False
+        print("warn: no remote configured")
+        return fetch_via_api()
     if git(["fetch", REMOTE, BRANCH], check=False).returncode != 0:
-        print("warn: git fetch failed, working with local copy")
-        return False
+        print("warn: git fetch failed, trying github api")
+        return fetch_via_api()
     ref = "%s/%s" % (REMOTE, BRANCH)
     if git(["rev-parse", "--verify", ref], check=False).returncode != 0:
-        return False
+        return fetch_via_api()
     git(["reset", "--soft", ref], check=False)
     other = "PC_A" if MACHINE == "PC_B" else "PC_B"
     git(["checkout", ref, "--", other, "MERGED"], check=False)
@@ -173,6 +174,30 @@ def api_call(method, path, body=None, token="", timeout=90):
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         raw = resp.read().decode("utf-8")
     return json.loads(raw) if raw.strip() else {}
+
+
+def fetch_via_api():
+    """git 的 https 被代理拦掉时，用 GitHub contents API 拉对方账本与基线。"""
+    token = gh_token()
+    if not token:
+        print("warn: no github token available for api fetch")
+        return False
+    other = "PC_A" if MACHINE == "PC_B" else "PC_B"
+    targets = ["%s/usage_ledger.jsonl" % other, "MERGED/merge_baseline.json"]
+    got = 0
+    for rel in targets:
+        try:
+            d = api_call("GET", "/repos/%s/contents/%s?ref=%s" % (SLUG, rel, BRANCH), token=token)
+            raw = base64.b64decode(d.get("content") or "").decode("utf-8", "replace")
+            dst = os.path.join(REPO, rel.replace("/", os.sep))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(raw)
+            got += 1
+            print("api fetch ok:", rel, len(raw), "bytes")
+        except Exception as exc:
+            print("warn: api fetch %s failed: %s" % (rel, exc))
+    return got > 0
 
 
 def push_via_api(message):

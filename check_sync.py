@@ -54,6 +54,17 @@ def summarize(rows):
     return by_tool
 
 
+def dedup(rows):
+    """同一 (date, tool, model) 只保留 total 最大的那条，与其他脚本口径一致。"""
+    agg = {}
+    for o in rows:
+        k = (o.get("date"), o.get("tool"), o.get("model") or "unknown")
+        v = o.get("total", 0) or 0
+        if k not in agg or v > agg[k]:
+            agg[k] = v
+    return agg
+
+
 def fmt(n):
     if n >= 100000000:
         return "%.2f 亿" % (n / 100000000.0)
@@ -85,20 +96,27 @@ def main():
     print("%-24s %s" % ("merge_baseline.json", "OK" if os.path.isfile(base) else "缺失"))
 
     print("-" * 60)
-    totals = {}
+    grand = 0
     for name in ("PC_A", "PC_B"):
         rows = read_ledger(os.path.join(REPO, name, "usage_ledger.jsonl"))
-        by_tool = summarize(rows)
-        totals[name] = sum(by_tool.values())
+        agg = dedup(rows)
+        subtotal = sum(agg.values())
+        grand += subtotal
         mark = " ← 本机" if name == MACHINE else ""
-        print("%s 行数=%-4d 合计=%-12s %s%s" % (
-            name, len(rows), fmt(totals[name]),
-            ", ".join("%s:%s" % (k, fmt(v)) for k, v in sorted(by_tool.items())) or "-",
-            mark))
+        print("%s 原始行=%-3d 去重后=%-3d 合计=%-12s%s" % (
+            name, len(rows), len(agg), fmt(subtotal), mark))
+        by_tool = {}
+        for (d, tool, model), v in agg.items():
+            by_tool[tool] = by_tool.get(tool, 0) + v
+        if by_tool:
+            print("       %s" % ", ".join("%s:%s" % (k, fmt(v)) for k, v in sorted(by_tool.items())))
 
-    merged_path = os.path.join(REPO, "MERGED", "merged_ledger.jsonl")
-    merged = read_ledger(merged_path)
-    print("%s 行数=%-4d 合计=%s" % ("MERGED", len(merged), fmt(sum(summarize(merged).values()))))
+    merged_rows = read_ledger(os.path.join(REPO, "MERGED", "merged_ledger.jsonl"))
+    merged_agg = dedup(merged_rows)
+    merged_sum = sum(merged_agg.values())
+    print("MERGED 原始行=%-3d 去重后=%-3d 合计=%-12s" % (len(merged_rows), len(merged_agg), fmt(merged_sum)))
+    if abs(merged_sum - grand) > 1:
+        print("       与两份账本去重合计相差 %s → 需要运行 sync_github.py" % fmt(abs(merged_sum - grand)))
 
     print("-" * 60)
     code, out, err = try_out(["git", "remote"])
