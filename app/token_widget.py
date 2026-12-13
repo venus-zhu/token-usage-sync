@@ -1463,15 +1463,8 @@ def build_widget(monitor):
                  font=f_ui).pack(side="left")
         tk.Label(row, text="今日 %s · 累计 %s" % (fmt_tokens(today_all), fmt_tokens(total_all)),
                  bg="#232336", fg="#e0af68", font=f_num).pack(side="right")
-        # 合并行：两台机器 A+B 的今日合计，取自上次同步产物（不是实时）
-        merged_today, merged_at = read_merged_today()
-        if merged_today:
-            row2 = tk.Frame(panel, bg="#232336")
-            row2.pack(fill="x", padx=10, pady=(0, 4))
-            tk.Label(row2, text="Σ 合并 A+B", bg="#232336", fg="#7aa2f7",
-                     font=f_small).pack(side="left")
-            tk.Label(row2, text="今日 %s · 同步于 %s" % (fmt_tokens(merged_today), merged_at),
-                     bg="#232336", fg="#7aa2f7", font=f_num).pack(side="right")
+        # R11：不再显示"Σ 合并 A+B 今日"行——00:00 同步只合并刚结束的前一天整天，
+        # 当天数据尚未合并，显示半天的合并值会误导。累计已由 full_cum 覆盖，看累计即可。
         tk.Frame(panel, bg="#232336", height=3).pack()
 
     def render(snap):
