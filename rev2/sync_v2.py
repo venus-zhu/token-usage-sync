@@ -113,6 +113,13 @@ def rebuild_v2():
     merged, stats = merge_core.build_merged(REPO, policy)
     total = sum(v[0] for v in merged.values())
     path = merge_core.write_merged(merged, REPO, sg.PKG)
+    # 悬浮窗的"完整累计"要读整包根目录的基线，这里一并复制过去；
+    # 缺了它会在不知情的情况下静默回退成"仅本机"口径。
+    try:
+        shutil.copyfile(os.path.join(REPO, "MERGED", "merge_baseline.json"),
+                        os.path.join(sg.PKG, "merge_baseline.json"))
+    except Exception as exc:
+        print("warn: copy merge_baseline.json failed:", exc)
     print("machine: %s | merged rows: %d | total: %d | sum_from=%s | 相加 %d / 取max %d / 扣共用 %d | "
           "A键=%d B键=%d -> %s"
           % (sg.MACHINE, stats["rows"], total, stats["sum_from"], stats["summed"],

@@ -241,10 +241,17 @@ def merged_cumulative():
     读不到账本/基线时返回 None，调用方回退到本机口径。
     """
     root = os.path.dirname(STATE_FILE)
-    try:
-        with open(os.path.join(root, "merge_baseline.json"), encoding="utf-8") as fh:
-            baseline = (json.load(fh) or {}).get("baseline") or {}
-    except Exception:
+    # 基线文件优先整包根目录；同步没复制过来时退到仓库 MERGED/ 里找
+    baseline = None
+    for cand in (os.path.join(root, "merge_baseline.json"),
+                 os.path.join(root, "token-usage-sync", "MERGED", "merge_baseline.json")):
+        try:
+            with open(cand, encoding="utf-8") as fh:
+                baseline = (json.load(fh) or {}).get("baseline") or {}
+            break
+        except Exception:
+            continue
+    if baseline is None:
         return None
     ledger = os.path.join(root, "merged_ledger.jsonl")
     if not os.path.isfile(ledger):
