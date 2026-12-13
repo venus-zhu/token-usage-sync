@@ -87,16 +87,23 @@ def write_merged(agg):
 
 
 def sync_from_remote():
-    """拉取远端最新；失败时回退到本地状态。"""
+    """拉取远端最新；失败时回退到本地状态。
+
+    用 --soft 对齐历史，保留本地工作区，避免冲掉未提交的源码改动；
+    另一台的账本(PC_A/PC_B 中非本机那份)和 MERGED 以远端为准。
+    """
     remotes = git(["remote"], check=False).stdout.split()
     if REMOTE not in remotes:
         return False
     if git(["fetch", REMOTE, BRANCH], check=False).returncode != 0:
         print("warn: git fetch failed, working with local copy")
         return False
-    if git(["rev-parse", "--verify", "%s/%s" % (REMOTE, BRANCH)], check=False).returncode != 0:
+    ref = "%s/%s" % (REMOTE, BRANCH)
+    if git(["rev-parse", "--verify", ref], check=False).returncode != 0:
         return False
-    git(["reset", "--hard", "%s/%s" % (REMOTE, BRANCH)], check=False)
+    git(["reset", "--soft", ref], check=False)
+    other = "PC_A" if MACHINE == "PC_B" else "PC_B"
+    git(["checkout", ref, "--", other, "MERGED"], check=False)
     return True
 
 
