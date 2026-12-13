@@ -178,8 +178,13 @@ def guard_push(total):
 def sync_from_remote():
     """拉取远端最新；失败时回退到本地状态。
 
-    用 --soft 对齐历史，保留本地工作区，避免冲掉未提交的源码改动；
+    用 --mixed 对齐历史：HEAD 和 index 都跟到远端，工作区原地不动。
     另一台的账本(PC_A/PC_B 中非本机那份)和 MERGED 以远端为准。
+
+    为什么不能用 --soft：--soft 只移 HEAD，index 仍指向旧提交的树。
+    commit_and_push() 只 stage 数据目录，于是它没 stage 的每个文件都会以
+    【旧 blob】进入新提交，把远端的新版代码整批推回旧版（R8 实测事故）。
+    --mixed 让 index 等于远端树，未 stage 的文件自然保持远端版本。
     """
     remotes = git(["remote"], check=False).stdout.split()
     if REMOTE not in remotes:
@@ -191,7 +196,7 @@ def sync_from_remote():
     ref = "%s/%s" % (REMOTE, BRANCH)
     if git(["rev-parse", "--verify", ref], check=False).returncode != 0:
         return fetch_via_api()
-    git(["reset", "--soft", ref], check=False)
+    git(["reset", "--mixed", ref], check=False)
     other = "PC_A" if MACHINE == "PC_B" else "PC_B"
     git(["checkout", ref, "--", other, "MERGED"], check=False)
     return True

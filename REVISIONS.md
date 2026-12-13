@@ -5,6 +5,64 @@
 
 ---
 
+## R8 · 2026-12-13 · 修 `reset --soft` 导致的代码回退（R6/R7 曾被整批冲掉）+ guard 基线须随口径重置
+
+**事故（实测，不是推演）**
+
+PC_B 20:40 的夜间同步推了 `49ccf6ca`，把 PC_A 刚入库的 R6/R7 **整批推回旧版**：
+
+| 文件 | A 的新版 | B 推上去之后的远端 |
+| --- | --- | --- |
+| `REVISIONS.md` | 13,860 | **9,181**（R6/R7 记录消失） |
+| `bin/ledger_refresh.py` | 9,279 | **8,997** |
+| `rev2/sync_v2.py` | 4,693 | **3,796**（R6 的 guard/压缩全丢） |
+| `app/` | 2 个文件 | **整个目录不存在** |
+
+已由 `ef22e65` 原样恢复（从 A 的 `2be5939a` 取回）。
+
+**为什么**（`sync_github.py` 的 `sync_from_remote()`）
+
+```python
+git(["reset", "--soft", ref])                       # 只移 HEAD，index 仍是旧提交的树
+git(["checkout", ref, "--", other, "MERGED"])       # 只检出对方账本和 MERGED
+```
+
+`--soft` 之后 index 里全是**旧 blob**。`commit_and_push()` 按 R5 只 stage
+`PC_A/ PC_B/ MERGED/`，于是它没 stage 的每个文件都按旧 blob 进了新提交 ——
+**R5 的「限制 stage 范围」反而把回退范围固定下来了**：stage 谁提交谁，
+不 stage 的全退回旧版。R5 只防住了「工作区旧文件被 add」，没防住「index 旧 blob 被 commit」。
+
+**改了什么**
+
+`sync_from_remote()`：`reset --soft` → **`reset --mixed`**。
+`--mixed` 让 HEAD 和 index 一起跟到远端，工作区原地不动：
+未 stage 的文件保持远端版本，本机数据文件仍显示为 modified 由 `commit_and_push` 提交。
+`rev2/sync_v2.py` 调的就是 `sg.sync_from_remote()`，改一处两台都生效。
+
+**顺带修掉：R6 的 guard 在 B 上会永久拒推**
+
+R6 的 `guard_push()` 拿 `last_pushed_total` 当基线，而 B 的 `.sync_state.json` 里
+这个值是 **v1「台间一律相加」时代的 134,536,654**（迁移日重复算了两遍）。
+v2 正确值 119,984,845 比它小，于是 guard 每次都判「缩水」并拒推：
+
+```text
+guard: merged total 119984845 < last pushed 134536654, refuse to push
+```
+
+已把 B 的重置为 119,984,845（见 `.sync_state.json` 的 `baseline_note`）。
+**规则：以后每次切换合并口径，必须同时重置 `last_pushed_total`**，
+否则新旧口径的数字不可比，guard 会一直拦。
+
+**两台要做什么**
+
+- **PC_B**：已完成。`sync_github.py` 为 `--mixed` 版，`REVISIONS.md`/`app/`/`bin/`/`rev2/` 已与 A 对齐。
+- **PC_A**：
+  1. `git pull` 取 `ef22e65`（否则 A 的本地也是 R5 之前的 `--soft` 版，照样会回退）；
+  2. 确认 `sync_github.py` 里是 `reset", "--mixed"`，不是 `--soft`；
+  3. A 的 `.sync_state.json` 里 `last_pushed_total` 若还是 v1 时代的数，同样按上面重置。
+
+---
+
 ## R7 · 2026-12-13 · 悬浮窗代码纳入版本管理（`app/`）
 
 **改了什么**
