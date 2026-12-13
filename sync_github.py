@@ -217,12 +217,16 @@ def rebuild():
         print("recovered %d row(s) from remote copy of this machine" % recovered)
     write_ledger(mine_path, mine)
 
-    # 两台账本全量并集，按 (日期,工具,模型) 取 max
-    merged = dict(mine)
-    for k, v in load_ledger(os.path.join(REPO, other, "usage_ledger.jsonl")).items():
-        old = merged.get(k)
-        if old is None or v[0] > old[0]:
-            merged[k] = v
+    # 合并口径：每台机器内部按 (日期,工具,模型) 去重取 max（同一台重复上报不累加），
+    # 两台之间【相加】（两台各自独立的真实用量）。
+    merged = {}
+    for name in ("PC_A", "PC_B"):
+        for k, v in load_ledger(os.path.join(REPO, name, "usage_ledger.jsonl")).items():
+            cur = merged.get(k)
+            if cur is None:
+                merged[k] = list(v)
+            else:
+                merged[k] = [cur[0] + v[0], cur[1] + v[1], cur[2] + v[2]]
 
     merged_path = write_merged(merged)
     total = sum(v[0] for v in merged.values())
@@ -373,11 +377,13 @@ def commit_and_push(message):
 
 def main():
     ensure_repo()
-    if not sync_from_remote():
+    remote_ok = sync_from_remote()
+    if not remote_ok:
         print("warn: remote state unavailable this run, using local copies only")
     rows, total = rebuild()
 
-    if not guard_push(total):
+    # 只有在拿不到远端状态时才用总量做回退保护；正常拉取时信任远端数据
+    if not remote_ok and not guard_push(total):
         record_failure("merged total dropped to %d, push skipped" % total)
         return 2
 
@@ -387,9 +393,9 @@ def main():
         return 0
 
     print("retry after refetch...")
-    sync_from_remote()
+    remote_ok = sync_from_remote()
     rows, total = rebuild()
-    if not guard_push(total):
+    if not remote_ok and not guard_push(total):
         record_failure("merged total dropped to %d on retry" % total)
         return 2
     if commit_and_push(msg + " (retry)"):
