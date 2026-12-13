@@ -5,6 +5,52 @@
 
 ---
 
+## R7 · 2026-12-13 · 悬浮窗代码纳入版本管理（`app/`）
+
+**改了什么**
+1. `token_widget.py`（67 KB）与 `dsh_sessions.js` 移入仓库 `token-usage-sync/app/`。
+2. `token_widget.py` 的 `STATE_FILE` 不再按"脚本同目录"推导，改为**向上查找
+   `widget_state.json`**（找不到再退 `TOKEN_PKG`）。原因：代码进版本库后，
+   状态文件必须留在整包根目录，不能跟着代码进仓库。
+   其余路径（`usage_ledger.jsonl`、`token_detail_export.json`）都由 `STATE_FILE`
+   所在目录推出，一并留在根目录，无需改动。
+3. `启动悬浮窗.bat`（整包根目录）改为启动 `token-usage-sync\app\token_widget.py`。
+   自启动快捷方式 `TokenMonitor.lnk` 指向的是这个 bat，所以**自启动不受影响**。
+4. `bin/ledger_refresh.py` 改为优先从 `app/` 导入 `token_widget`，整包根目录旧副本仅作兜底。
+5. `package_tool.py` 增加"根目录找不到就去 `app/` 取"的回退；便携包内仍写入
+   **扁平版** `启动悬浮窗.bat`（指向包根目录），因为便携包不含 `token-usage-sync/`。
+
+**为什么**
+R5 提到 B 改了 `token_widget.py` 的 `save_daily_ledger()`，但这个文件在整包根目录、
+**不在版本管理内**，导致两台实现悄悄分叉、无法追溯、也无法对齐。
+
+**有意不采纳 B 的 `save_daily_ledger` 改法**
+B 的版本让悬浮窗每次保存时调用 `bin/ledger_refresh.py`，而后者是**全量重扫所有日志**；
+悬浮窗每 2 分钟存一次，等于每 2 分钟做一次全盘扫描。而"昨天"的补齐现在由
+每晚 23:00 的 `bin/ledger_refresh.py` 全日期重扫负责，已经覆盖了跨午夜的缺口。
+所以仓库版本保留原有的轻量写法。若以后确实需要，再改也不迟。
+
+**两台要做什么**
+
+- **PC_A（本机）**：已完成。
+  - 根目录旧副本已备份为 `token_widget.py.bak-20261213-2024-appmoved`、
+    `dsh_sessions.js.bak-20261213-2024-appmoved`（确认无误后可删）。
+  - 实测 `app/token_widget.py --once` 正常，`STATE_FILE` 指向
+    `C:\Users\15398\token-monitor\widget_state.json`。
+  - 便携包打包正常（53.9 KB，内含 `token_widget.py` 68015 B）。
+
+- **PC_B**：
+  1. `cd /d D:\token-monitor\token-usage-sync && git pull`
+  2. **先备份** `D:\token-monitor\token_widget.py` 与 `dsh_sessions.js`
+     （B 的 `save_daily_ledger` 是自己改的，覆盖后不可恢复）
+  3. 删除整包根目录的这两个文件
+  4. 把 `D:\token-monitor\启动悬浮窗.bat` 第二行改为
+     `start "" "<pythonw路径>" "%~dp0token-usage-sync\app\token_widget.py"`
+  5. 确认 `widget_state.json` **仍在整包根目录**（不要在 `app/` 下）
+  6. 自检：`<python.exe> D:\token-monitor\token-usage-sync\app\token_widget.py --once`
+
+---
+
 ## R6 · 2026-12-13 · v2 吸收 R5 的保护（压缩 / 缩水拒推 / 失败记录）
 
 **背景**
