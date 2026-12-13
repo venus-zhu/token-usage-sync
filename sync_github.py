@@ -30,54 +30,20 @@ MACHINE = os.environ.get("TOKEN_SYNC_MACHINE", "PC_B")
 BRANCH = os.environ.get("TOKEN_SYNC_BRANCH", "main")
 REMOTE = os.environ.get("TOKEN_SYNC_REMOTE", "origin")
 SLUG = os.environ.get("TOKEN_SYNC_SLUG", "venus-zhu/token-usage-sync")
-STATE = os.path.join(REPO, ".sync_state.json")
 
 if MACHINE not in ("PC_A", "PC_B"):
     raise SystemExit("TOKEN_SYNC_MACHINE 只能是 PC_A 或 PC_B")
 
-ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0")
 
 
-def _kill_tree(pid):
-    """git 会拉起 git-remote-https 子进程，必须连孙进程一起杀，否则管道不释放。"""
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
-                           capture_output=True, timeout=20)
-        else:
-            import signal
-            os.killpg(os.getpgid(pid), signal.SIGKILL)
-    except Exception:
-        pass
-
-
-def git(args, check=True, timeout=120):
-    cmd = ["git"] + args
-    flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0
-    try:
-        p = subprocess.Popen(cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             env=ENV, text=True, encoding="utf-8", errors="replace",
-                             creationflags=flags)
-    except Exception as exc:
-        if check:
-            raise RuntimeError("git %s cannot start: %s" % (" ".join(args), exc))
-        return subprocess.CompletedProcess(args, 1, "", str(exc))
-
-    try:
-        out, err = p.communicate(timeout=timeout)
-        rc = p.returncode
-    except subprocess.TimeoutExpired:
-        _kill_tree(p.pid)
-        try:
-            out, err = p.communicate(timeout=10)
-        except Exception:
-            out, err = "", ""
-        rc = 1
-        err = (err or "") + " | timeout after %ss" % timeout
-
-    if check and rc != 0:
-        raise RuntimeError("git %s failed: %s" % (" ".join(args), (err or out).strip()))
-    return subprocess.CompletedProcess(args, rc, out or "", err or "")
+def git(args, check=True, timeout=180):
+    p = subprocess.run(["git"] + args, cwd=REPO, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace",
+                       env=ENV, timeout=timeout)
+    if check and p.returncode != 0:
+        raise RuntimeError("git %s failed: %s" % (" ".join(args), (p.stderr or p.stdout).strip()))
+    return p
 
 
 def ensure_repo():
@@ -109,70 +75,19 @@ def load_ledger(path):
     return agg
 
 
-def write_ledger(path, agg):
-    """把聚合结果写成一文件，每个 (date,tool,model) 一行，行尾固定 LF。"""
+def write_merged(agg):
+    path = os.path.join(REPO, "MERGED", "merged_ledger.jsonl")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     now = time.strftime("%Y-%m-%dT%H:%M:%S")
-    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+    with open(path, "w", encoding="utf-8") as fh:
         for (dt, tool, model), v in sorted(agg.items(), key=lambda x: (str(x[0][0]), str(x[0][1]), str(x[0][2]))):
             fh.write(json.dumps({
                 "date": dt, "tool": tool, "model": model,
                 "total": v[0], "input": v[1], "output": v[2],
                 "saved_at": now,
             }, ensure_ascii=False) + "\n")
-    return path
-
-
-def write_merged(agg):
-    path = write_ledger(os.path.join(REPO, "MERGED", "merged_ledger.jsonl"), agg)
     shutil.copyfile(path, os.path.join(PKG, "merged_ledger.jsonl"))
     return path
-
-
-def load_state():
-    try:
-        with open(STATE, encoding="utf-8") as fh:
-            return json.load(fh)
-    except Exception:
-        return {}
-
-
-def save_state(d):
-    try:
-        with open(STATE, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(d, fh, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
-
-
-def record_failure(reason):
-    st = load_state()
-    st["failures"] = int(st.get("failures", 0) or 0) + 1
-    st["last_error"] = reason
-    st["last_error_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-    save_state(st)
-
-
-def mark_success(total):
-    st = load_state()
-    fails = int(st.get("failures", 0) or 0)
-    st["last_pushed_total"] = total
-    st["last_success"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-    st["failures"] = 0
-    st.pop("last_error", None)
-    save_state(st)
-    if fails:
-        print("recovered: %d previous failure(s) compensated by this full re-upload" % fails)
-
-
-def guard_push(total):
-    """网络异常导致只合并到一半时，拒绝把缩水结果覆盖到远端。"""
-    last = int(load_state().get("last_pushed_total", 0) or 0)
-    if last and total < last * 0.999:
-        print("guard: merged total %d < last pushed %d, refuse to push" % (total, last))
-        print("guard: remote state is newer; will retry next run (local data is safe)")
-        return False
-    return True
 
 
 def sync_from_remote():
@@ -185,7 +100,7 @@ def sync_from_remote():
     if REMOTE not in remotes:
         print("warn: no remote configured")
         return fetch_via_api()
-    if git(["fetch", REMOTE, BRANCH], check=False, timeout=60).returncode != 0:
+    if git(["fetch", REMOTE, BRANCH], check=False).returncode != 0:
         print("warn: git fetch failed, trying github api")
         return fetch_via_api()
     ref = "%s/%s" % (REMOTE, BRANCH)
@@ -199,45 +114,22 @@ def sync_from_remote():
 
 def rebuild():
     src = os.path.join(PKG, "usage_ledger.jsonl")
-    mine_path = os.path.join(REPO, MACHINE, "usage_ledger.jsonl")
-    other = "PC_A" if MACHINE == "PC_B" else "PC_B"
+    dst = os.path.join(REPO, MACHINE, "usage_ledger.jsonl")
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.isfile(src):
+        shutil.copyfile(src, dst)
+    else:
+        open(dst, "a", encoding="utf-8").close()
 
-    # 本机账本(原始快照，同一天有多行) 与 仓库内本机副本(已压缩) 做并集：
-    # 本地账本被截断/重建时能从远端副本恢复，也不会把远端更完整的历史冲掉。
-    mine = load_ledger(src)
-    recovered = 0
-    for k, v in load_ledger(mine_path).items():
-        old = mine.get(k)
-        if old is None:
-            mine[k] = v
-            recovered += 1
-        elif v[0] > old[0]:
-            mine[k] = v
-    if recovered:
-        print("recovered %d row(s) from remote copy of this machine" % recovered)
-    write_ledger(mine_path, mine)
-
-    # 合并口径：每台机器内部按 (日期,工具,模型) 去重取 max（同一台重复上报不累加），
-    # 两台之间【相加】（两台各自独立的真实用量）。
     merged = {}
     for name in ("PC_A", "PC_B"):
         for k, v in load_ledger(os.path.join(REPO, name, "usage_ledger.jsonl")).items():
-            cur = merged.get(k)
-            if cur is None:
-                merged[k] = list(v)
-            else:
-                merged[k] = [cur[0] + v[0], cur[1] + v[1], cur[2] + v[2]]
+            old = merged.get(k)
+            if old is None or v[0] > old[0]:
+                merged[k] = v
 
     merged_path = write_merged(merged)
-    total = sum(v[0] for v in merged.values())
-    dates = sorted({k[0] for k in merged if k[0]})
-    print("machine:", MACHINE, "merged rows:", len(merged),
-          "days:", len(dates), "total:", total, "->", merged_path)
-    if dates:
-        today = time.strftime("%Y-%m-%d")
-        if dates[-1] != today:
-            print("note: ledger latest date is %s (today %s); whatever is missing will"
-                  " be filled in automatically on a later run" % (dates[-1], today))
+    print("machine:", MACHINE, "merged rows:", len(merged), "->", merged_path)
 
     updater = os.path.join(PKG, "update_merge_docs.py")
     if os.path.isfile(updater):
@@ -248,7 +140,7 @@ def rebuild():
             print(out)
         if p.returncode != 0:
             print("warn: update_merge_docs.py failed:", (p.stderr or "").strip()[:400])
-    return len(merged), total
+    return len(merged)
 
 
 def gh_token():
@@ -366,7 +258,7 @@ def commit_and_push(message):
     if REMOTE not in remotes:
         print("no remote configured; committed locally only")
         return False
-    p = git(["push", REMOTE, "HEAD:%s" % BRANCH], check=False, timeout=60)
+    p = git(["push", REMOTE, "HEAD:%s" % BRANCH], check=False)
     if p.returncode != 0:
         print("warn: git push failed:", (p.stderr or p.stdout).strip()[:300])
         print("warn: falling back to github api")
@@ -377,34 +269,19 @@ def commit_and_push(message):
 
 def main():
     ensure_repo()
-    remote_ok = sync_from_remote()
-    if not remote_ok:
-        print("warn: remote state unavailable this run, using local copies only")
-    rows, total = rebuild()
-
-    # 只有在拿不到远端状态时才用总量做回退保护；正常拉取时信任远端数据
-    if not remote_ok and not guard_push(total):
-        record_failure("merged total dropped to %d, push skipped" % total)
-        return 2
-
+    sync_from_remote()
+    rebuild()
     msg = "sync token ledger %s %s" % (MACHINE, time.strftime("%Y-%m-%d %H:%M:%S"))
+
     if commit_and_push(msg):
-        mark_success(total)
         return 0
-
+    # 远端在此期间被另一台推进：重新拉取、重算、再推一次
     print("retry after refetch...")
-    remote_ok = sync_from_remote()
-    rows, total = rebuild()
-    if not remote_ok and not guard_push(total):
-        record_failure("merged total dropped to %d on retry" % total)
-        return 2
+    sync_from_remote()
+    rebuild()
     if commit_and_push(msg + " (retry)"):
-        mark_success(total)
         return 0
-
-    record_failure("push failed on both attempts")
-    print("error: merged locally but push failed twice; next successful run will")
-    print("       re-upload the full ledger, so nothing is lost by this failure")
+    print("error: sync finished locally but push failed on both attempts")
     return 1
 
 

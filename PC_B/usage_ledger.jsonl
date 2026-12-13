@@ -46,7 +46,3 @@
 {"date": "2026-12-13", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 12406623, "input": 12325368, "output": 81255, "saved_at": "2026-12-13T19:30:36"}
 {"date": "2026-12-13", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 13011391, "input": 12921730, "output": 89661, "saved_at": "2026-12-13T19:32:36"}
 {"date": "2026-12-13", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 13880154, "input": 13787143, "output": 93011, "saved_at": "2026-12-13T19:34:36"}
-{"date": "2026-12-13", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 15154152, "input": 15055806, "output": 98346, "saved_at": "2026-12-13T19:36:37"}
-{"date": "2026-12-13", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 15912294, "input": 15809101, "output": 103193, "saved_at": "2026-12-13T19:40:37"}
-{"date": "2026-12-13", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 16897489, "input": 16783320, "output": 114169, "saved_at": "2026-12-13T19:41:31"}
-{"date": "2026-12-13", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 17480469, "input": 17365225, "output": 115244, "saved_at": "2026-12-13T19:41:50"}

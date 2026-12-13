@@ -3,4 +3,3 @@ __pycache__/
 *.pyo
 .DS_Store
 Thumbs.db
-.sync_state.json
