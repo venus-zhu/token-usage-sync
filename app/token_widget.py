@@ -231,6 +231,63 @@ def fmt_tokens(n):
     return str(n)
 
 
+def merged_cumulative():
+    """按 Token数据总表.md 的完整口径返回 {tool: 累计}。
+
+    完整累计 = 迁移基线(merge_baseline.json) + retired(codex) + Kimi 锁定基数
+               + 两机合并账本(merged_ledger.jsonl，按 日期×工具×模型 取 max)。
+    悬浮窗原来的"累计"只统计本机磁盘可见日志，看不到迁移基线和另一台机器的数据，
+    因此总量远小于总表。这里统一用总表口径，让悬浮窗显示完整累计。
+    读不到账本/基线时返回 None，调用方回退到本机口径。
+    """
+    root = os.path.dirname(STATE_FILE)
+    try:
+        with open(os.path.join(root, "merge_baseline.json"), encoding="utf-8") as fh:
+            baseline = (json.load(fh) or {}).get("baseline") or {}
+    except Exception:
+        return None
+    ledger = os.path.join(root, "merged_ledger.jsonl")
+    if not os.path.isfile(ledger):
+        ledger = os.path.join(root, "usage_ledger.jsonl")
+    agg = {}
+    try:
+        with open(ledger, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    o = json.loads(line)
+                except Exception:
+                    continue
+                k = (o.get("date"), o.get("tool"), o.get("model") or "unknown")
+                v = int(o.get("total", 0) or 0)
+                if k not in agg or v > agg[k]:
+                    agg[k] = v
+    except Exception:
+        pass
+    local = {t: 0 for t in TOOL_KEYS}
+    for (_dt, tool, _m), v in agg.items():
+        if tool in local:
+            local[tool] += v
+    retired_codex = 0
+    try:
+        with open(STATE_FILE, encoding="utf-8") as fh:
+            state = json.load(fh) or {}
+        for _day, models in ((state.get("retired") or {}).get("codex") or {}).items():
+            for _m, cell in models.items():
+                retired_codex += int(cell[0])
+    except Exception:
+        pass
+    out = {}
+    for t in TOOL_KEYS:
+        base = int(baseline.get(t, 0) or 0)
+        if t == "codex":
+            out[t] = retired_codex + base + local[t]
+        elif t == "kimi":
+            out[t] = int(MANUAL_CUM_BASELINE.get("kimi", 0)) + base + local[t]
+        else:
+            out[t] = base + local[t]
+    return out
+
+
 def local_date_from_epoch_sec(sec):
     return datetime.datetime.fromtimestamp(sec).strftime("%Y-%m-%d")
 
@@ -937,6 +994,11 @@ class Monitor(object):
                     self._quota_next_ok = now + 180        # 失败后冷却 3 分钟
             if self._quota is not None:
                 result["_kimi_quota"] = self._quota
+            # 完整累计（迁移基线 + 两机合并账本）。与 _kimi_quota 一样以下划线开头，
+            # 渲染/终端输出用它替换原来的"仅本机日志"累计口径。
+            full = merged_cumulative()
+            if full is not None:
+                result["_cum"] = full
             self.latest = result
         finally:
             self.busy = False
@@ -1280,7 +1342,7 @@ def build_widget(monitor):
         if share > 0:
             cv.create_rectangle(0, 0, max(2, int(bar_w * share)), 7, fill=color, width=0)
 
-    def tool_section(parent, key, data, quota=None):
+    def tool_section(parent, key, data, quota=None, full_cum=None):
         panel = tk.Frame(parent, bg=BG_PANEL,
                          highlightbackground=BORDER, highlightthickness=1)
         panel.pack(fill="x", padx=8, pady=4)
@@ -1288,7 +1350,8 @@ def build_widget(monitor):
         label = TOOL_CONFIGS[key]["label"]
         tm, am = data["today_by_model"], data["all_by_model"]
         today_total = sum(c[0] for c in tm.values())
-        all_total = sum(c[0] for c in am.values()) + data.get("cum_baseline", 0)
+        all_total = (full_cum.get(key) if full_cum and key in full_cum
+                     else sum(c[0] for c in am.values()) + data.get("cum_baseline", 0))
         today_in = sum(c[1] for c in tm.values())
         today_out = sum(c[2] for c in tm.values())
 
@@ -1382,12 +1445,15 @@ def build_widget(monitor):
                      font=f_small).pack(anchor="w", padx=24, pady=(0, 6))
         tk.Frame(panel, bg=BG_PANEL, height=4).pack()
 
-    def summary_section(parent, snap):
+    def summary_section(parent, snap, full_cum=None):
         """最上方的全部 Agent 汇总行"""
         tools = [k for k in TOOL_KEYS if k in snap and k not in SUM_EXCLUDED]
         today_all = sum(sum(c[0] for c in snap[k]["today_by_model"].values()) for k in tools)
-        total_all = sum(sum(c[0] for c in snap[k]["all_by_model"].values())
-                        + snap[k].get("cum_baseline", 0) for k in tools)
+        if full_cum:
+            total_all = sum(full_cum.get(k, 0) for k in tools)
+        else:
+            total_all = sum(sum(c[0] for c in snap[k]["all_by_model"].values())
+                            + snap[k].get("cum_baseline", 0) for k in tools)
         panel = tk.Frame(parent, bg="#232336",
                          highlightbackground="#414868", highlightthickness=1)
         panel.pack(fill="x", padx=8, pady=(4, 2))
@@ -1425,10 +1491,12 @@ def build_widget(monitor):
             pill.bind("<Button-3>", popup_menu)
         else:
             footer.pack(fill="x", pady=(0, 2))
-            summary_section(body, snap)
+            full_cum = snap.get("_cum")
+            summary_section(body, snap, full_cum)
             for key in DISPLAY_KEYS:
                 tool_section(body, key, snap[key],
-                             snap.get("_kimi_quota") if key == "kimi" else None)
+                             snap.get("_kimi_quota") if key == "kimi" else None,
+                             full_cum)
             footer.config(text=" 刷新于 %s · 每 %d 秒自动更新 · 拖标题栏移动,右键菜单" % (
                 time.strftime("%H:%M:%S"), SCAN_INTERVAL_MS // 1000))
         autosize()
@@ -1492,15 +1560,18 @@ def print_once():
         time.sleep(0.2)
     snap = monitor.take()
     today = time.strftime("%Y-%m-%d")
+    full_cum = snap.get("_cum")
     for key, data in snap.items():
         if key.startswith("_"):
             continue                                          # _kimi_quota 等附加项没有 today_by_model
         tm, am = data["today_by_model"], data["all_by_model"]
+        acc = (full_cum.get(key) if full_cum and key in full_cum
+               else sum(c[0] for c in am.values()) + data.get("cum_baseline", 0))
         print("=" * 64)
         print("%s | 今日(%s) 总量: %s | 累计: %s" % (
             TOOL_CONFIGS[key]["label"], today,
             fmt_tokens(sum(c[0] for c in tm.values())),
-            fmt_tokens(sum(c[0] for c in am.values()) + data.get("cum_baseline", 0))))
+            fmt_tokens(acc)))
         for m, cell in sorted(tm.items(), key=lambda kv: -kv[1][0]):
             print("   %-30s 总 %-10s 入 %-10s 出 %s" % (
                 m, fmt_tokens(cell[0]), fmt_tokens(cell[1]), fmt_tokens(cell[2])))

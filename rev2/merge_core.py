@@ -26,12 +26,82 @@
 
 登记基线（merge_baseline.json）是「账本时代之前的累计」，与本文件无关，不在此相加。
 """
+import hashlib
 import json
 import os
 import time
 
 DEFAULT_SPLIT = "2026-12-14"          # 从这一天起，两机用量相加
 MACHINES = ("PC_A", "PC_B")
+DONE_NAME = "upload_done.json"        # 上传完成暗号（与账本同提交，原子落地）
+MAX_PEER_WAIT = 300                   # 对面上传未完成时最多等 5 分钟
+PEER_POLL = 10                        # 暗号轮询间隔（秒）
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def read_done(repo, machine):
+    """读某机的上传完成暗号；缺文件/坏 JSON 返回 None。"""
+    p = os.path.join(repo, machine, DONE_NAME)
+    try:
+        with open(p, encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+
+def write_done(repo, machine, rows=0, total=0):
+    """写完本机账本后落暗号：sha 绑定账本当前内容 + 行数 + 总量 + 完成时间。
+
+    必须与账本在同一次 git commit 里提交，这样对面 fetch 到的账本和暗号永远配套。
+    """
+    ledger = os.path.join(repo, machine, "usage_ledger.jsonl")
+    data = {
+        "machine": machine,
+        "ledger_sha256": _sha256_file(ledger),
+        "rows": rows,
+        "total": total,
+        "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    p = os.path.join(repo, machine, DONE_NAME)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, sort_keys=True)
+    return data
+
+
+def verify_done(repo, machine):
+    """校验某机的账本是否有配套暗号且内容一致。
+
+    返回 (ok, detail)。ok=False 表示"这份账本不能确信传完整了"：
+      - 缺暗号      -> no_stamp
+      - 内容变了   -> hash_mismatch（账本在暗号之后又被改动，疑似正在上传/中断）
+      - 行数不符   -> rows_mismatch
+    """
+    ledger = os.path.join(repo, machine, "usage_ledger.jsonl")
+    done = read_done(repo, machine)
+    if not done:
+        return False, "no_stamp"
+    cur = _sha256_file(ledger)
+    want = done.get("ledger_sha256")
+    if not cur or cur != want:
+        return False, "hash_mismatch"
+    try:
+        actual_rows = sum(1 for _ in _rows(ledger))
+    except Exception:
+        actual_rows = -1
+    if actual_rows >= 0 and done.get("rows") not in (None, actual_rows):
+        return False, "rows_mismatch"
+    return True, "ok"
 
 
 def load_policy(repo):

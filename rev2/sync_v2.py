@@ -29,6 +29,46 @@ import sync_github as sg                      # noqa: E402  复用其 git 操作
 import merge_core                             # noqa: E402
 
 POLICY_PATH = os.path.join(REPO, "MERGED", "merge_policy.json")
+MAX_PEER_WAIT = merge_core.MAX_PEER_WAIT      # 对面上传未完成时最多等 5 分钟
+PEER_POLL = merge_core.PEER_POLL              # 轮询间隔
+
+
+def wait_peer_uploaded():
+    """合并前确认对面账本已带完成暗号，避免读到"传一半"的账本。
+
+    场景：两台同时同步，或对面 git push 失败改走 GitHub API 逐文件上传时，
+    本机可能 fetch 到"账本已更新、暗号还没到"的中间态。若此时合并，
+    会把残缺账本当完整数据写进 MERGED 并推上去，造成永久少算。
+
+    做法：校验对面账本 sha 与其 upload_done.json 是否一致。
+      · 不一致 -> 每 PEER_POLL 秒重新 fetch + 校验，最多等 MAX_PEER_WAIT 秒；
+      · 超时   -> 不无限等（对面可能掉线），打印警告后用当前能拿到的数据合并，
+                  由 guard_push 阻挡明显缩水的推送；
+      · 从未有过暗号的旧账本 -> 视为未启用协议，直接用现有数据，不阻塞。
+    返回 (waited_seconds, status)。
+    """
+    peer = "PC_A" if sg.MACHINE == "PC_B" else "PC_B"
+    done = merge_core.read_done(REPO, peer)
+    if not done:
+        # 对面还没启用暗号协议（旧版本/首次同步），不等待，按现有数据合并
+        return 0, "no_stamp_legacy"
+    waited = 0
+    while waited < MAX_PEER_WAIT:
+        ok, detail = merge_core.verify_done(REPO, peer)
+        if ok:
+            return waited, "ok"
+        if waited == 0:
+            print("handshake: %s 账本未完成(%s)，等待上传完成暗号…" % (peer, detail))
+        time.sleep(PEER_POLL)
+        waited += PEER_POLL
+        sg.sync_from_remote()                 # 重新拉取，等对面把账本+暗号一起推上来
+    ok, detail = merge_core.verify_done(REPO, peer)
+    if ok:
+        return waited, "ok"
+    # 超时降级：不卡死同步；guard_push 会在总量明显缩水时拦下错误推送
+    print("warn: 等待 %s 上传完成暗号超时(%ds, %s)，按现有数据合并（对面可能掉线）"
+          % (peer, MAX_PEER_WAIT, detail))
+    return waited, "timeout_degraded"
 
 
 def ensure_policy():
@@ -62,6 +102,14 @@ def rebuild_v2():
 
     ensure_policy()
     policy = merge_core.load_policy(REPO)
+    _, stats = merge_core.build_merged(REPO, policy)
+
+    # 写完本机账本后落"上传完成暗号"，与账本在同一次 commit 提交，
+    # 对面 fetch 到的账本和暗号必然配套。
+    mine_rows = sum(1 for _ in merge_core._rows(dst))
+    mine_total = sum(v[0] for v in merge_core.load_machine(dst).values())
+    stamp = merge_core.write_done(REPO, sg.MACHINE, rows=mine_rows, total=mine_total)
+
     merged, stats = merge_core.build_merged(REPO, policy)
     total = sum(v[0] for v in merged.values())
     path = merge_core.write_merged(merged, REPO, sg.PKG)
@@ -69,6 +117,8 @@ def rebuild_v2():
           "A键=%d B键=%d -> %s"
           % (sg.MACHINE, stats["rows"], total, stats["sum_from"], stats["summed"],
              stats["maxed"], stats["a_keys"], stats["b_keys"], path))
+    print("handshake: 本机暗号已写 rows=%d total=%d sha=%s"
+          % (stamp["rows"], stamp["total"], (stamp["ledger_sha256"] or "")[:12]))
 
     updater = os.path.join(sg.PKG, "update_merge_docs.py")
     if os.path.isfile(updater):
@@ -90,6 +140,9 @@ def main():
 
     sg.ensure_repo()
     sg.sync_from_remote()
+    # 合并前确认对面账本已完整上传；中途同步/掉线时最多等 5 分钟，超时降级不卡死。
+    _waited, _hs = wait_peer_uploaded()
+    print("handshake: 对面账本校验=%s 等待=%ds" % (_hs, _waited))
     total = rebuild_v2()
 
     # 拉取失败/只合并到一半时，合并总量会缩水。此时绝不能推上去覆盖远端。
@@ -104,6 +157,7 @@ def main():
         return 0
     print("retry after refetch...")
     sg.sync_from_remote()
+    wait_peer_uploaded()
     total = rebuild_v2()
     if not sg.guard_push(total):
         sg.record_failure("guard: merged total shrank on retry, push refused")
