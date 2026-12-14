@@ -5,6 +5,42 @@
 
 ---
 
+## R12 · 2026-12-14 · 修「完整累计」静默失效（基线文件没复制到整包根目录）
+
+**现象**
+R9 的 `merged_cumulative()` 在悬浮窗里从来没生效过：它读
+`<整包>/merge_baseline.json`，但该文件只在 `token-usage-sync/MERGED/` 下，
+`write_merged()` 只把 `merged_ledger.jsonl` 复制到整包根目录。
+读不到基线 → 函数返回 `None` → 调用方**静默回退成"仅本机"累计**。
+表现就是：悬浮窗累计比 `Token数据总表.md` 少一大截，看起来像"没更新"。
+
+**改了什么**
+1. `rev2/sync_v2.py`：`write_merged()` 之后把 `MERGED/merge_baseline.json`
+   一并复制到整包根目录，保证悬浮窗每次同步后都能拿到。
+2. `app/token_widget.py`：`merged_cumulative()` 增加回退路径
+   `<整包>/token-usage-sync/MERGED/merge_baseline.json`，即使复制失败也能算。
+
+**验证**
+补上基线后 `merged_cumulative()` 返回：
+
+| 工具 | 完整累计 |
+| --- | ---: |
+| Codex | 7,475,193,613 |
+| WorkBuddy | 5,832,329,480 |
+| Kimi | 1,146,971,014 |
+| ZCode | 1,104,979,529 |
+| DeepSeek Harness | 888,576,152 |
+| Antigravity | 54,587,036 |
+| **Σ** | **16,502,636,824** |
+
+**两台要做什么**
+- **PC_A**：已修。`merge_baseline.json` 已复制到根目录，悬浮窗下次重绘即生效（无需重启）。
+- **PC_B**：`git pull` 后同理；若 B 的整包根目录也没有该文件，
+  手动 `copy token-usage-sync\MERGED\merge_baseline.json .` 一次即可，
+  以后同步会自动复制。
+
+---
+
 ## R11 · 2026-12-14 · 悬浮窗去掉「Σ 合并 A+B 今日」行；合并口径 = 只合并前一日整天，累计总量更新到位即可
 
 **改了什么**
