@@ -9,7 +9,6 @@
 git fetch / reset / checkout / push / API 兜底这些逻辑完全沿用 v1，不重写，
 这样两台机器在网络行为上保持一致，避免出现"一套能推一套不能推"。
 """
-import json
 import os
 import shutil
 import subprocess
@@ -139,13 +138,11 @@ def rebuild_v2():
         if p.returncode != 0:
             print("warn: update_merge_docs.py failed:", (p.stderr or "").strip()[:400])
 
-    # R13: update_merge_docs.py 刚算出 Σ 历史累计并落盘到整包根目录的 merge_total.json。
-    # 本机把它写成 <本机>/merged_total.json 暗号，与账本同一次提交上传；
-    # 再读对面上传的那份，比对两机累计是否一致。
-    stamp_path = os.path.join(sg.PKG, "merge_total.json")
+    # R13b: 用仓库内的算法算 Σ 历史累计（不依赖整包根目录的 update_merge_docs.py，
+    # 那个文件不进 git、修复传不到 PC_A）。写成 <本机>/merged_total.json 暗号，
+    # 与账本同一次提交上传；再读对面那份比对两机累计是否一致。
     try:
-        with open(stamp_path, encoding="utf-8") as fh:
-            cumulative = json.load(fh)
+        cumulative = merge_core.compute_cumulative(REPO, sg.PKG)
         total_stamp = merge_core.write_merged_total(REPO, sg.MACHINE, cumulative)
         print("merge-total: 本机已写 %s Σ=%s (computed_at=%s)"
               % (merge_core.TOTAL_NAME, format(total_stamp["sigma"], ","),

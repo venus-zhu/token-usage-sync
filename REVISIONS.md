@@ -16,8 +16,11 @@
 **改了什么**
 1. `sync_github.py::fetch_via_api()`：账本必须与 `upload_done.json` **成对拉取**，
    再顺带拉对面的 `merged_total.json`（缺失可容忍，对面未升级不阻塞）。
-2. `update_merge_docs.py`：算完 `sigma`（总表「Σ 全部 Agent，不含 Claude」）后，
-   落一份机读暗号 `<整包>/merge_total.json`，字段含 sigma / by_tool / merged_rows 等。
+2. **R13b 更正**：累计暗号的算法**不能在整包根目录的 `update_merge_docs.py` 里**——
+   那文件不进 git，修复传不到 PC_A。改为放进仓库内 `rev2/merge_core.py`
+   的 `compute_cumulative(repo, pkg)`，与总表 sigma 同口径（已实测两算法结果相同，
+   都是 16,658,121,223）。`sync_v2.rebuild_v2()` 直接调它写
+   `<MACHINE>/merged_total.json`，不再依赖整包根目录脚本是否更新。
 3. `rev2/merge_core.py`：新增 `TOTAL_NAME=merged_total.json` 及
    `write_merged_total` / `read_merged_total` / `compare_merged_totals`。
 4. `rev2/sync_v2.py`：`rebuild_v2()` 写本机 `<MACHINE>/merged_total.json`，
@@ -30,11 +33,11 @@
 直接对总表的最终 Σ，两边各自算完一比对，口径漂移/漏算立刻可见。
 
 **两台要做什么**
-- **PC_A**：`git pull` 拿到新脚本 + 新版本 `update_merge_docs.py`（在整包根目录，
-  不在本仓库，需单独同步），下次同步会自动写 `PC_A/merged_total.json` 上传。
-- **PC_B**：已改好并写好本机暗号。下次 00:00 同步会上传；届时两机都有暗号即可自动比对。
-- 注意：`update_merge_docs.py` 在整包根目录（D:\token-monitor\），**不在 git 仓库内**，
-  需两台各自更新，否则 A 端不会生成 merge_total.json。
+- **PC_A**：`git pull` 即可拿到全部修复（R13b 已把累计算法搬进仓库，
+  不再依赖整包根目录脚本）。下次同步自动写 `PC_A/merged_total.json` 上传。
+- **PC_B**：已改好并写好本机暗号，已 push（c2549e4 → 本次 R13b 再推一版）。
+- 注意：整包根目录的 `update_merge_docs.py` 仍会写一份 `merge_total.json` 供本地
+  总表/悬浮窗参考，那只是本地派生物、不进 git；协议链路不依赖它，两边 git pull 即可。
 
 ---
 

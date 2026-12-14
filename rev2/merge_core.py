@@ -105,6 +105,73 @@ def verify_done(repo, machine):
     return True, "ok"
 
 
+TOOLS = ("codex", "workbuddy", "zcode", "kimi", "antigravity", "dsh", "claude")
+MANUAL_KIMI = 999912553   # 与 update_merge_docs.py 一致：丢失明细的历史总额
+
+
+def compute_cumulative(repo, pkg):
+    """R13b: 在仓库内算「Σ 全部 Agent（不含 Claude）」历史累计，返回 stamp。
+
+    原来这段逻辑写在整包根目录的 update_merge_docs.py 里，而那个文件**不进 git**，
+    导致修复无法传给 PC_A。搬进仓库后，两机 git pull 即可拿到同一套算法。
+
+    数据来源：
+      - 基线   : <repo>/MERGED/merge_baseline.json（随仓库同步，两机一致）
+      - 合并增量: <repo>/MERGED/merged_ledger.jsonl（build_merged 刚写过）
+      - retired: <pkg>/widget_state.json（本机历史归档，属本机数据不同步；
+                  两机 retired 若不同，算出的 sigma 就不同 → 比对正好能发现）
+    """
+    base = {}
+    try:
+        with open(os.path.join(repo, "MERGED", "merge_baseline.json"), encoding="utf-8") as fh:
+            base = (json.load(fh).get("baseline") or {})
+    except Exception:
+        pass
+
+    retired_codex = 0
+    try:
+        with open(os.path.join(pkg, "widget_state.json"), encoding="utf-8") as fh:
+            retired = (json.load(fh).get("retired") or {})
+        retired_codex = sum(
+            c[0] for day in (retired.get("codex") or {}).values() for c in day.values())
+    except Exception:
+        pass
+
+    base_by_tool = {}
+    for t in TOOLS:
+        extra = int(base.get(t, 0) or 0)
+        if t == "codex":
+            base_by_tool[t] = retired_codex + extra
+        elif t == "kimi":
+            base_by_tool[t] = MANUAL_KIMI + extra
+        else:
+            base_by_tool[t] = extra
+
+    # 合并账本按 (date, tool, model) 取 max，与 update_merge_docs.load_ledger() 同口径
+    per_key = {}
+    for o in _rows(os.path.join(repo, "MERGED", "merged_ledger.jsonl")):
+        k = (o.get("date"), o.get("tool"), o.get("model") or "unknown")
+        v = int(o.get("total") or 0)
+        if v > per_key.get(k, 0):
+            per_key[k] = v
+    local_by_tool = {t: 0 for t in TOOLS}
+    for (_dt, tool, _model), v in per_key.items():
+        if tool in local_by_tool:
+            local_by_tool[tool] += v
+
+    cum = {t: base_by_tool[t] + local_by_tool[t] for t in TOOLS}
+    sigma = sum(cum[t] for t in TOOLS if t != "claude")
+    return {
+        "sigma": sigma,
+        "sigma_measured": sigma - MANUAL_KIMI,
+        "manual_kimi": MANUAL_KIMI,
+        "by_tool": cum,
+        "merged_rows": len(per_key),
+        "merged_total": sum(per_key.values()),
+        "computed_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+
+
 def write_merged_total(repo, machine, stamp):
     """R13: 合并完成后把「所有历史累计」写成暗号，与账本同提交上传。
 
