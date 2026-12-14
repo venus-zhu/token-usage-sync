@@ -34,6 +34,7 @@ import time
 DEFAULT_SPLIT = "2026-12-14"          # 从这一天起，两机用量相加
 MACHINES = ("PC_A", "PC_B")
 DONE_NAME = "upload_done.json"        # 上传完成暗号（与账本同提交，原子落地）
+TOTAL_NAME = "merged_total.json"      # R13: 合并后的「所有历史累计」暗号，两机各自上传后比对
 MAX_PEER_WAIT = 300                   # 对面上传未完成时最多等 5 分钟
 PEER_POLL = 10                        # 暗号轮询间隔（秒）
 
@@ -102,6 +103,64 @@ def verify_done(repo, machine):
     if actual_rows >= 0 and done.get("rows") not in (None, actual_rows):
         return False, "rows_mismatch"
     return True, "ok"
+
+
+def write_merged_total(repo, machine, stamp):
+    """R13: 合并完成后把「所有历史累计」写成暗号，与账本同提交上传。
+
+    stamp 来自整包根目录 update_merge_docs.py 生成的 merge_total.json，
+    sigma 与 Token数据总表.md 的「Σ 全部 Agent（不含 Claude）」同源同算法。
+    两台各自算完各自上传，再由 compare_merged_totals() 比对是否一致。
+    """
+    data = {
+        "machine": machine,
+        "sigma": int(stamp.get("sigma") or 0),
+        "sigma_measured": int(stamp.get("sigma_measured") or 0),
+        "manual_kimi": int(stamp.get("manual_kimi") or 0),
+        "merged_rows": int(stamp.get("merged_rows") or 0),
+        "merged_total": int(stamp.get("merged_total") or 0),
+        "by_tool": stamp.get("by_tool") or {},
+        "computed_at": stamp.get("computed_at") or time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    p = os.path.join(repo, machine, TOTAL_NAME)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, sort_keys=True)
+    return data
+
+
+def read_merged_total(repo, machine):
+    """读某机上传的累计暗号；缺文件/坏 JSON 返回 None。"""
+    p = os.path.join(repo, machine, TOTAL_NAME)
+    try:
+        with open(p, encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+
+def compare_merged_totals(repo, verbose=True):
+    """R13: 比对两机上传的「所有历史累计」是否相同。
+
+    两边都有暗号才比对：
+      · 相同 -> ("match", ...)
+      · 不同 -> ("mismatch", ...)  说明两机口径/数据不一致，需排查
+      · 缺一边 -> ("incomplete", ...) 对面还是旧版本/未上传，不阻塞
+    容忍 1 token 的四舍五入差异；比对基于 sigma（不含 Claude 的累计总数）。
+    """
+    a = read_merged_total(repo, "PC_A")
+    b = read_merged_total(repo, "PC_B")
+    if not a or not b:
+        missing = "PC_A" if not a else "PC_B"
+        return "incomplete", "缺 %s 的累计暗号（对面未升级/未上传），暂不比对" % missing
+    sa = int(a.get("sigma") or 0)
+    sb = int(b.get("sigma") or 0)
+    diff = sa - sb
+    if abs(diff) <= 1:
+        return "match", "两机 Σ 历史累计一致 = %s（A=%s B=%s）" % (
+            format(sa, ","), format(sa, ","), format(sb, ","))
+    return "mismatch", "两机 Σ 历史累计不一致！A=%s B=%s 差=%s" % (
+        format(sa, ","), format(sb, ","), format(diff, ","))
 
 
 def load_policy(repo):

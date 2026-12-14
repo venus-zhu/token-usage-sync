@@ -5,6 +5,39 @@
 
 ---
 
+## R13 · 2026-12-15 · 两机上传「合并算完的历史累计」并互相比对；修 API 通道握手失效
+
+**现象/原因**
+00:00 同步时对面没收到本机数据、却收到了结束信号（`upload_done.json`），
+因为 git https 被拦、改走 GitHub API 逐文件上传时，`sync_github.fetch_via_api()`
+**只拉账本和基线、不拉对面的 `upload_done.json`**。于是本机拿新账本配旧暗号去
+`verify_done()`，得到 `hash_mismatch` 或错误的"完成"，握手形同虚设。
+
+**改了什么**
+1. `sync_github.py::fetch_via_api()`：账本必须与 `upload_done.json` **成对拉取**，
+   再顺带拉对面的 `merged_total.json`（缺失可容忍，对面未升级不阻塞）。
+2. `update_merge_docs.py`：算完 `sigma`（总表「Σ 全部 Agent，不含 Claude」）后，
+   落一份机读暗号 `<整包>/merge_total.json`，字段含 sigma / by_tool / merged_rows 等。
+3. `rev2/merge_core.py`：新增 `TOTAL_NAME=merged_total.json` 及
+   `write_merged_total` / `read_merged_total` / `compare_merged_totals`。
+4. `rev2/sync_v2.py`：`rebuild_v2()` 写本机 `<MACHINE>/merged_total.json`，
+   与账本同提交上传；`main()` 调 `check_totals()` 比对两机累计。
+5. 比对是**检查项、不阻塞同步**：两边都有暗号才比，相同=match，不同=mismatch 报警，
+   缺一边=incomplete 暂不比对（旧版本兼容）。容差 1 token。
+
+**为什么这条规则有用**
+账本握手只能保证"对面账本传完整了"，不能保证"两机口径一致"。新增的累计暗号
+直接对总表的最终 Σ，两边各自算完一比对，口径漂移/漏算立刻可见。
+
+**两台要做什么**
+- **PC_A**：`git pull` 拿到新脚本 + 新版本 `update_merge_docs.py`（在整包根目录，
+  不在本仓库，需单独同步），下次同步会自动写 `PC_A/merged_total.json` 上传。
+- **PC_B**：已改好并写好本机暗号。下次 00:00 同步会上传；届时两机都有暗号即可自动比对。
+- 注意：`update_merge_docs.py` 在整包根目录（D:\token-monitor\），**不在 git 仓库内**，
+  需两台各自更新，否则 A 端不会生成 merge_total.json。
+
+---
+
 ## R12 · 2026-12-14 · 修「完整累计」静默失效（基线文件没复制到整包根目录）
 
 **现象**

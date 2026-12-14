@@ -9,6 +9,7 @@
 git fetch / reset / checkout / push / API 兜底这些逻辑完全沿用 v1，不重写，
 这样两台机器在网络行为上保持一致，避免出现"一套能推一套不能推"。
 """
+import json
 import os
 import shutil
 import subprocess
@@ -137,7 +138,34 @@ def rebuild_v2():
             print(out)
         if p.returncode != 0:
             print("warn: update_merge_docs.py failed:", (p.stderr or "").strip()[:400])
+
+    # R13: update_merge_docs.py 刚算出 Σ 历史累计并落盘到整包根目录的 merge_total.json。
+    # 本机把它写成 <本机>/merged_total.json 暗号，与账本同一次提交上传；
+    # 再读对面上传的那份，比对两机累计是否一致。
+    stamp_path = os.path.join(sg.PKG, "merge_total.json")
+    try:
+        with open(stamp_path, encoding="utf-8") as fh:
+            cumulative = json.load(fh)
+        total_stamp = merge_core.write_merged_total(REPO, sg.MACHINE, cumulative)
+        print("merge-total: 本机已写 %s Σ=%s (computed_at=%s)"
+              % (merge_core.TOTAL_NAME, format(total_stamp["sigma"], ","),
+                 total_stamp["computed_at"]))
+    except Exception as exc:
+        print("warn: 写累计暗号失败:", exc)
     return total
+
+
+def check_totals():
+    """R13: 比对两机上传的 Σ 历史累计是否一致（检查项，不阻塞同步）。"""
+    try:
+        status, detail = merge_core.compare_merged_totals(REPO)
+        print("merge-total check: %s | %s" % (status, detail))
+        if status == "mismatch":
+            print("warn: 两机累计不一致，请核对 merge_baseline / retired / 合并账本口径")
+        return status
+    except Exception as exc:
+        print("warn: 累计暗号比对失败:", exc)
+        return "error"
 
 
 def main():
@@ -151,6 +179,7 @@ def main():
     _waited, _hs = wait_peer_uploaded()
     print("handshake: 对面账本校验=%s 等待=%ds" % (_hs, _waited))
     total = rebuild_v2()
+    check_totals()
 
     # 拉取失败/只合并到一半时，合并总量会缩水。此时绝不能推上去覆盖远端。
     if not sg.guard_push(total):

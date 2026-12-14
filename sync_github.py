@@ -290,13 +290,26 @@ def api_call(method, path, body=None, token="", timeout=90):
 
 
 def fetch_via_api():
-    """git 的 https 被代理拦掉时，用 GitHub contents API 拉对方账本与基线。"""
+    """git 的 https 被代理拦掉时，用 GitHub contents API 拉对方账本、基线与暗号。
+
+    R13: 原来只拉账本+基线，不拉 upload_done.json。结果 API 通道下对面账本换了、
+    暗号却还是本地旧的那份，verify_done 拿到的是过期信号 —— 表现就是
+    「没收到新数据却收到结束信号/一直 hash_mismatch」。账本必须与暗号一起拉，
+    握手校验才有效。merged_total.json 是对面累计暗号（旧版本可能没有），
+    拉取失败不阻塞。
+    """
     token = gh_token()
     if not token:
         print("warn: no github token available for api fetch")
         return False
     other = "PC_A" if MACHINE == "PC_B" else "PC_B"
-    targets = ["%s/usage_ledger.jsonl" % other, "MERGED/merge_baseline.json"]
+    # 账本 + 其完成暗号必须成对拉取；累计暗号缺失可容忍（对面未升级）。
+    targets = [
+        "%s/usage_ledger.jsonl" % other,
+        "%s/upload_done.json" % other,
+        "%s/merged_total.json" % other,
+        "MERGED/merge_baseline.json",
+    ]
     got = 0
     for rel in targets:
         try:
