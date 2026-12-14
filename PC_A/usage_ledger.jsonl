@@ -1,7 +1,7 @@
-{"date": "2026-12-13", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 60617920, "input": 60364834, "output": 253086, "saved_at": "2026-12-15T00:00:52"}
-{"date": "2026-12-13", "tool": "workbuddy", "model": "hy4-flash-free", "total": 4288756, "input": 4277683, "output": 11073, "saved_at": "2026-12-15T00:00:52"}
-{"date": "2026-12-13", "tool": "zcode", "model": "deepseek-flash", "total": 21037571, "input": 21017364, "output": 20207, "saved_at": "2026-12-15T00:00:52"}
-{"date": "2026-12-14", "tool": "codex", "model": "gpt-6.3-astra", "total": 4276677, "input": 4246005, "output": 30672, "saved_at": "2026-12-15T00:00:52"}
-{"date": "2026-12-14", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 18875905, "input": 18835234, "output": 40671, "saved_at": "2026-12-15T00:00:52"}
-{"date": "2026-12-14", "tool": "workbuddy", "model": "hy4-flash-free", "total": 10908478, "input": 10893326, "output": 15152, "saved_at": "2026-12-15T00:00:52"}
-{"date": "2026-12-15", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 73250, "input": 72943, "output": 307, "saved_at": "2026-12-15T00:00:52"}
+{"date": "2026-12-13", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 60617920, "input": 60364834, "output": 253086, "saved_at": "2026-12-15T00:28:18"}
+{"date": "2026-12-13", "tool": "workbuddy", "model": "hy4-flash-free", "total": 4288756, "input": 4277683, "output": 11073, "saved_at": "2026-12-15T00:28:18"}
+{"date": "2026-12-13", "tool": "zcode", "model": "deepseek-flash", "total": 21037571, "input": 21017364, "output": 20207, "saved_at": "2026-12-15T00:28:18"}
+{"date": "2026-12-14", "tool": "codex", "model": "gpt-6.3-astra", "total": 4276677, "input": 4246005, "output": 30672, "saved_at": "2026-12-15T00:28:18"}
+{"date": "2026-12-14", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 18875905, "input": 18835234, "output": 40671, "saved_at": "2026-12-15T00:28:18"}
+{"date": "2026-12-14", "tool": "workbuddy", "model": "hy4-flash-free", "total": 10908478, "input": 10893326, "output": 15152, "saved_at": "2026-12-15T00:28:18"}
+{"date": "2026-12-15", "tool": "workbuddy", "model": "deepseek-v4.1-flash", "total": 1669207, "input": 1651232, "output": 17975, "saved_at": "2026-12-15T00:28:18"}
