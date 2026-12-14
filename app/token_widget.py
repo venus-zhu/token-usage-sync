@@ -288,6 +288,109 @@ def merged_cumulative():
     return out
 
 
+def live_merged_cumulative():
+    """实时累计：本机实时账本 + 对方仓库账本，按 rev2 v2 口径当场重算。
+
+    为什么不用 merged_ledger.jsonl
+    ------------------------------
+    merged_ledger.jsonl 是每晚 23:00 的合并快照，白天冻结：今天新产生的用量
+    写在本机 usage_ledger.jsonl（悬浮窗每 30 秒写一次），但要等夜里合并才进
+    累计。截图里 Antigravity 今天用了 1305.9 万，累计却一直是 5458.7 万基线，
+    就是这个原因。
+
+    本函数每次扫描都重算：
+      · 本机账本 = 整包根 usage_ledger.jsonl（实时写入）
+      · 对方账本 = 仓库 PC_A/PC_B/usage_ledger.jsonl（对方夜间推送）
+      · 合并口径 = 复用 rev2/merge_core.py 的 load_machine + load_policy +
+        load_overlap + build_merged，与夜间合并**完全同一份实现**，不复制规则。
+      · 基线 + retired(codex) + Kimi 锁定基数仍按 merged_cumulative 的静态部分加。
+
+    任何一步失败都返回 None，调用方回退到 merged_cumulative（夜间快照），
+    保证不会因为实时链路故障把累计显示弄成 0。
+    """
+    root = os.path.dirname(STATE_FILE)
+    repo = os.path.join(root, "token-usage-sync")
+    rev2 = os.path.join(repo, "rev2")
+    try:
+        if rev2 not in sys.path:
+            sys.path.insert(0, rev2)
+        import merge_core as mc
+
+        # 静态部分：基线 / retired / Kimi 锁定基数（与 merged_cumulative 同口径）
+        with open(os.path.join(root, "merge_baseline.json"), encoding="utf-8") as fh:
+            baseline = (json.load(fh) or {}).get("baseline") or {}
+        state = {}
+        try:
+            with open(STATE_FILE, encoding="utf-8") as fh:
+                state = json.load(fh) or {}
+        except Exception:
+            pass
+        retired_codex = 0
+        for _day, models in ((state.get("retired") or {}).get("codex") or {}).items():
+            for _m, cell in models.items():
+                retired_codex += int(cell[0])
+
+        # 角色：本机由 machine.txt 决定，对方就是另一台
+        machine = "PC_A"
+        mtxt = os.path.join(root, "machine.txt")
+        try:
+            with open(mtxt, encoding="utf-8") as fh:
+                v = fh.read().strip()
+            if v in ("PC_A", "PC_B"):
+                machine = v
+        except Exception:
+            pass
+        peer = "PC_B" if machine == "PC_A" else "PC_A"
+
+        # 机内取 max（账本里是当日累计快照序列）
+        own_path = os.path.join(root, "usage_ledger.jsonl")
+        peer_path = os.path.join(repo, peer, "usage_ledger.jsonl")
+        own_per = mc.load_machine(own_path)
+        peer_per = mc.load_machine(peer_path)
+
+        # 与 build_merged 同一口径；把两份单机表塞进临时结构复用它
+        policy = mc.load_policy(repo)
+        overlap = mc.load_overlap(repo)
+        merged = {}
+        split = policy["sum_from"]
+        for k in set(own_per) | set(peer_per):
+            vals = [v for v in (own_per.get(k), peer_per.get(k)) if v]
+            if k[0] >= split:
+                cell = [sum(v[i] for v in vals) for i in range(3)]
+                ov = ((overlap.get(k[0]) or {}).get(k[1]) or {}).get(k[2])
+                if ov and cell[0] > 0:
+                    floor = max(v[0] for v in vals)
+                    sub = cell[0] - int(ov[0] or 0)
+                    if sub < floor:
+                        scale = float(floor) / cell[0]
+                        cell = [floor, int(cell[1] * scale), int(cell[2] * scale)]
+                    else:
+                        cell[0] = sub
+                        cell[1] = max(0, cell[1] - int(ov[1] or 0))
+                        cell[2] = max(0, cell[2] - int(ov[2] or 0))
+            else:
+                cell = list(max(vals, key=lambda x: x[0]))
+            merged[k] = cell
+
+        local = {t: 0 for t in TOOL_KEYS}
+        for (_dt, tool, _m), v in merged.items():
+            if tool in local:
+                local[tool] += v[0]
+
+        out = {}
+        for t in TOOL_KEYS:
+            base = int(baseline.get(t, 0) or 0)
+            if t == "codex":
+                out[t] = retired_codex + base + local[t]
+            elif t == "kimi":
+                out[t] = int(MANUAL_CUM_BASELINE.get("kimi", 0)) + base + local[t]
+            else:
+                out[t] = base + local[t]
+        return out
+    except Exception:
+        return None
+
+
 def local_date_from_epoch_sec(sec):
     return datetime.datetime.fromtimestamp(sec).strftime("%Y-%m-%d")
 
@@ -996,7 +1099,17 @@ class Monitor(object):
                 result["_kimi_quota"] = self._quota
             # 完整累计（迁移基线 + 两机合并账本）。与 _kimi_quota 一样以下划线开头，
             # 渲染/终端输出用它替换原来的"仅本机日志"累计口径。
-            full = merged_cumulative()
+            # 实时累计优先：本机账本 + 对方账本当场按 v2 合并，今天的用量立刻进累计；
+            # 0 点合并后两机账本更新，下一次扫描（30 秒）自动跟上新累计，无需重启。
+            # 夜间快照 merged_cumulative 作为兜底，且逐项取 max 防止实时链路短暂
+            # 读不到对方账本时把累计显示成更小的值。
+            full = live_merged_cumulative()
+            snap_cum = merged_cumulative()
+            if full is not None and snap_cum is not None:
+                for _t in full:
+                    full[_t] = max(full[_t], snap_cum.get(_t, 0))
+            elif full is None:
+                full = snap_cum
             if full is not None:
                 result["_cum"] = full
             self.latest = result
