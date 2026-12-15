@@ -29,7 +29,7 @@ import sync_github as sg                      # noqa: E402  复用其 git 操作
 import merge_core                             # noqa: E402
 
 POLICY_PATH = os.path.join(REPO, "MERGED", "merge_policy.json")
-MAX_PEER_WAIT = merge_core.MAX_PEER_WAIT      # 对面上传未完成时最多等 5 分钟
+MAX_PEER_WAIT = merge_core.MAX_PEER_WAIT      # 对面上传未完成时最多等 10 分钟
 PEER_POLL = merge_core.PEER_POLL              # 轮询间隔
 
 
@@ -172,7 +172,7 @@ def main():
 
     sg.ensure_repo()
     sg.sync_from_remote()
-    # 合并前确认对面账本已完整上传；中途同步/掉线时最多等 5 分钟，超时降级不卡死。
+    # 合并前确认对面账本已完整上传；中途同步/掉线时最多等 10 分钟，超时降级不卡死。
     _waited, _hs = wait_peer_uploaded()
     print("handshake: 对面账本校验=%s 等待=%ds" % (_hs, _waited))
     total = rebuild_v2()

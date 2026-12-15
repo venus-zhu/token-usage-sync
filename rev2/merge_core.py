@@ -35,7 +35,7 @@ DEFAULT_SPLIT = "2026-12-14"          # 从这一天起，两机用量相加
 MACHINES = ("PC_A", "PC_B")
 DONE_NAME = "upload_done.json"        # 上传完成暗号（与账本同提交，原子落地）
 TOTAL_NAME = "merged_total.json"      # R13: 合并后的「所有历史累计」暗号，两机各自上传后比对
-MAX_PEER_WAIT = 300                   # 对面上传未完成时最多等 5 分钟
+MAX_PEER_WAIT = 600                   # 对面上传未完成时最多等 10 分钟（对手全量 refresh+合并+API 上传实测约 12 分钟，300s 不够）
 PEER_POLL = 10                        # 暗号轮询间隔（秒）
 
 
