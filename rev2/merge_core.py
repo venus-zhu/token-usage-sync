@@ -40,12 +40,18 @@ PEER_POLL = 10                        # 暗号轮询间隔（秒）
 
 
 def _sha256_file(path):
-    h = hashlib.sha256()
+    """按 LF 规范化后的字节求 SHA-256（R15）。
+
+    Windows 上 core.autocrlf=true 会把仓库中的 LF 账本检出成 CRLF，
+    而 upload_done.json 的 ledger_sha256 是 LF 基准。若直接对原始字节求哈希，
+    verify_done() 会在每次新检出对面账本后恒报 hash_mismatch，
+    导致握手白等 MAX_PEER_WAIT 秒。统一规范化 CRLF -> LF 后，
+    两种工作区检出结果一致，且与两机已有的 LF 暗号向后兼容。
+    """
     try:
         with open(path, "rb") as fh:
-            for chunk in iter(lambda: fh.read(65536), b""):
-                h.update(chunk)
-        return h.hexdigest()
+            data = fh.read()
+        return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
     except OSError:
         return None
 

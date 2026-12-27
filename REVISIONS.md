@@ -5,6 +5,31 @@
 
 ---
 
+## R15 · 2026-12-28 · 修复 CRLF 导致握手恒报 hash_mismatch、白等 600s
+
+**现象/原因**
+12-26（11m44s）与 12-28 重跑（14m31s）中，PC_B 校验 PC_A 账本恒报 `hash_mismatch`，
+等满 `MAX_PEER_WAIT=600s` 才超时降级；数据本身无误，纯属校验误判。
+根因：本机全局 `core.autocrlf=true`（PortableGit etc/gitconfig，仓库原先无 `.gitattributes`），
+`sync_from_remote()` 的 `git checkout ref -- PC_A MERGED` 把远端 LF 账本检出成 CRLF；
+而 `upload_done.json` 的 `ledger_sha256` 基于 LF 计算，`verify_done()` 却对原始字节求哈希。
+实测 PC_A 账本 29 个 CRLF：原始 SHA `d6831c3c…` ≠ 暗号 `d56994e3…`，
+LF 规范化后 `d56994e3…` 与暗号完全一致。PC_B 账本由 `write_ledger(newline="\n")` 写出
+且 `sync_from_remote()` 从不 checkout 本机目录，故保持 LF、对面握手为 ok/0s —— 造成
+「PC_A 同步快、PC_B 同步慢」的不对称。
+
+**改了什么**
+1. `rev2/merge_core.py::_sha256_file()`：求哈希前统一把 `\r\n` 归一为 `\n`，
+   与两机已有 LF 暗号向后兼容，两机改动前后暗号均可校验通过。
+2. 新增 `.gitattributes`：`*.jsonl text eol=lf`，从源头禁止账本检出为 CRLF。
+3. 本机工作区既有 CRLF 账本按新属性重新检出为 LF。
+
+**两台各自要做什么**
+两台都 `git pull` 拿到新的 `merge_core.py` 与 `.gitattributes` 即可；无需改 machine.txt、
+无需重算账本或重置暗号，下次同步握手即恢复 0s 校验通过。
+
+---
+
 ## R14 · 2026-12-16 · 握手等待窗口 300s → 600s（10 分钟）
 
 **现象/原因**
